@@ -24,10 +24,10 @@ func newStartCmd(sessionSvc *app.SessionService) *cobra.Command {
 				return err
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "Session started: %s\n", session.ID)
-			fmt.Fprintf(cmd.OutOrStdout(), "  Project:    %s\n", session.Project)
-			fmt.Fprintf(cmd.OutOrStdout(), "  Agent:      %s\n", session.Agent)
-			fmt.Fprintf(cmd.OutOrStdout(), "  Checkpoint: %s\n", truncSHA(session.Checkpoint))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Session started: %s\n", session.ID)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Project:    %s\n", session.Project)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Agent:      %s\n", session.Agent)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Checkpoint: %s\n", truncSHA(session.Checkpoint))
 			return nil
 		},
 	}

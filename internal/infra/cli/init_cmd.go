@@ -34,29 +34,29 @@ actions to the SentinelOS daemon. Currently supports Claude Code and Copilot CLI
 
 			agents := detector.Detect(cwd)
 			if len(agents) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "No AI agents detected. Nothing to configure.")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No AI agents detected. Nothing to configure.")
 				return nil
 			}
 
-			fmt.Fprintln(cmd.OutOrStdout(), "Detected agents:")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Detected agents:")
 			for _, a := range agents {
-				fmt.Fprintf(cmd.OutOrStdout(), "  • %s (confidence: %s, indicators: %s)\n",
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  • %s (confidence: %s, indicators: %s)\n",
 					a.Name, a.Confidence, strings.Join(a.Indicators, ", "))
 			}
-			fmt.Fprintln(cmd.OutOrStdout())
+			_, _ = fmt.Fprintln(cmd.OutOrStdout())
 
 			for _, a := range agents {
 				switch a.Name {
 				case domain.AgentClaudeCode:
 					if err := setupClaudeCode(cmd, cwd, port); err != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "  ✗ claude: %v\n", err)
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  ✗ claude: %v\n", err)
 					}
 				case domain.AgentCopilotCLI:
 					if err := setupCopilotCLI(cmd, cwd, port); err != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "  ✗ copilot: %v\n", err)
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  ✗ copilot: %v\n", err)
 					}
 				default:
-					fmt.Fprintf(cmd.OutOrStdout(), "  ⏭ %s: not yet supported by sentinel init\n", a.Name)
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  ⏭ %s: not yet supported by sentinel init\n", a.Name)
 				}
 			}
 
@@ -155,7 +155,7 @@ func setupClaudeCode(cmd *cobra.Command, projectRoot string, port int) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "  ✓ claude: %s (%s)\n", status, settingsPath)
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  ✓ claude: %s (%s)\n", status, settingsPath)
 	return nil
 }
 
@@ -270,6 +270,6 @@ func setupCopilotCLI(cmd *cobra.Command, projectRoot string, port int) error {
 		return err
 	}
 	configPath := filepath.Join(projectRoot, ".github", "hooks", "sentinel.json")
-	fmt.Fprintf(cmd.OutOrStdout(), "  ✓ copilot: %s (%s)\n", status, configPath)
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  ✓ copilot: %s (%s)\n", status, configPath)
 	return nil
 }

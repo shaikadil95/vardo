@@ -54,16 +54,16 @@ Formats:
 				if err := os.WriteFile(output, data, 0o644); err != nil {
 					return fmt.Errorf("writing file: %w", err)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Exported to %s\n", output)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Exported to %s\n", output)
 				return nil
 			}
 
 			// Clipboard if requested.
 			if clipboard {
 				if err := copyToClipboard(string(data)); err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: clipboard copy failed: %v\n", err)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: clipboard copy failed: %v\n", err)
 				} else {
-					fmt.Fprintln(cmd.OutOrStdout(), "📋 Copied to clipboard")
+					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "📋 Copied to clipboard")
 					return nil
 				}
 			}

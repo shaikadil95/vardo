@@ -36,9 +36,9 @@ func RenderRecap(result *app.RecapResult) string {
 			if pkg.Version != "" {
 				version = "@" + pkg.Version
 			}
-			b.WriteString(fmt.Sprintf("  %s %s%s\n",
+			fmt.Fprintf(&b, "  %s %s%s\n",
 				StyleSuccess.Render("+"),
-				pkg.Name, StyleMuted.Render(version)))
+				pkg.Name, StyleMuted.Render(version))
 		}
 		b.WriteString("\n")
 	}
@@ -48,9 +48,9 @@ func RenderRecap(result *app.RecapResult) string {
 		b.WriteString(StyleSection.Render("👻 Ghost Installs"))
 		b.WriteString("\n")
 		for _, pkg := range result.Summary.GhostInstalls {
-			b.WriteString(fmt.Sprintf("  %s %s (installed but not in project files)\n",
+			fmt.Fprintf(&b, "  %s %s (installed but not in project files)\n",
 				StyleWarning.Render("⚠"),
-				pkg.Name))
+				pkg.Name)
 		}
 		b.WriteString("\n")
 	}
@@ -62,9 +62,9 @@ func RenderRecap(result *app.RecapResult) string {
 		b.WriteString("\n")
 
 		for _, f := range result.Summary.FilesCreated {
-			b.WriteString(fmt.Sprintf("  %s %s\n",
+			fmt.Fprintf(&b, "  %s %s\n",
 				StyleFileAdd.Render("+ new"),
-				f.Path))
+				f.Path)
 		}
 		for _, f := range result.Summary.FilesModified {
 			delta := ""
@@ -73,14 +73,14 @@ func RenderRecap(result *app.RecapResult) string {
 					StyleFileAdd.Render(fmt.Sprintf("+%d", f.LinesAdd)),
 					StyleFileDel.Render(fmt.Sprintf("-%d", f.LinesDel)))
 			}
-			b.WriteString(fmt.Sprintf("  %s %s%s\n",
+			fmt.Fprintf(&b, "  %s %s%s\n",
 				StyleWarning.Render("~ mod"),
-				f.Path, delta))
+				f.Path, delta)
 		}
 		for _, f := range result.Summary.FilesDeleted {
-			b.WriteString(fmt.Sprintf("  %s %s\n",
+			fmt.Fprintf(&b, "  %s %s\n",
 				StyleFileDel.Render("- del"),
-				f.Path))
+				f.Path)
 		}
 		b.WriteString("\n")
 	}
@@ -94,9 +94,9 @@ func RenderRecap(result *app.RecapResult) string {
 			if cmd.Type == domain.ActionRunScript {
 				typeLabel = "script"
 			}
-			b.WriteString(fmt.Sprintf("  %s %s\n",
+			fmt.Fprintf(&b, "  %s %s\n",
 				StyleMuted.Render("["+typeLabel+"]"),
-				StyleCommand.Render(cmd.Command)))
+				StyleCommand.Render(cmd.Command))
 		}
 		b.WriteString("\n")
 	}

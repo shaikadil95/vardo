@@ -31,7 +31,7 @@ func newHistoryCmd(svc *app.SessionService) *cobra.Command {
 			}
 
 			if len(sessions) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "No sessions found.")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No sessions found.")
 				return nil
 			}
 

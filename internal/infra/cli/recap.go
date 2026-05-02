@@ -43,7 +43,7 @@ func newRecapCmd(sessionSvc *app.SessionService, recapSvc *app.RecapService) *co
 
 			// Report non-fatal errors.
 			for _, ie := range result.IngestErrors {
-				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %v\n", ie.Ingester, ie.Err)
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s: %v\n", ie.Ingester, ie.Err)
 			}
 
 			return nil

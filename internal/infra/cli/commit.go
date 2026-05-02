@@ -75,7 +75,7 @@ func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen p
 				if err := applyCommit(session.Project, msg.Full()); err != nil {
 					return fmt.Errorf("applying commit: %w", err)
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), "✅ Changes committed")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "✅ Changes committed")
 			}
 
 			return nil

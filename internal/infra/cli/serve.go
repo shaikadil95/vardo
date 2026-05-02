@@ -37,13 +37,13 @@ Use the REST API (localhost:7437/api/v1/*) to query sessions while the daemon is
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
-			fmt.Fprintf(cmd.OutOrStdout(), "SentinelOS daemon starting on port %d (mode: %s)\n", cfg.Hooks.Port, cfg.Hooks.Mode)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "SentinelOS daemon starting on port %d (mode: %s)\n", cfg.Hooks.Port, cfg.Hooks.Mode)
 
 			if err := srv.Start(ctx); err != nil {
 				return fmt.Errorf("server: %w", err)
 			}
 
-			fmt.Fprintln(cmd.OutOrStdout(), "Daemon stopped")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Daemon stopped")
 			return nil
 		},
 	}

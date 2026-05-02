@@ -25,23 +25,23 @@ import (
 func main() {
 	cfg, err := config.Load()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warning: loading config: %v (using defaults)\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "warning: loading config: %v (using defaults)\n", err)
 		cfg = config.Default()
 	}
 
 	// Ensure data directory exists.
 	if err := config.EnsureDataDir(cfg); err != nil {
-		fmt.Fprintf(os.Stderr, "error: creating data dir: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "error: creating data dir: %v\n", err)
 		os.Exit(1)
 	}
 
 	// Open bbolt store (timeout is built into bbolt.New).
 	store, err := bbolt.New(cfg.DatabasePath())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: cannot open store: %v\n", err)
-		fmt.Fprintf(os.Stderr, "hint: the sentinel daemon may be holding the database lock.\n")
-		fmt.Fprintf(os.Stderr, "      Use the REST API while the daemon is running:\n")
-		fmt.Fprintf(os.Stderr, "        curl http://localhost:%d/api/v1/sessions\n", cfg.Hooks.Port)
+		_, _ = fmt.Fprintf(os.Stderr, "error: cannot open store: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "hint: the sentinel daemon may be holding the database lock.\n")
+		_, _ = fmt.Fprintf(os.Stderr, "      Use the REST API while the daemon is running:\n")
+		_, _ = fmt.Fprintf(os.Stderr, "        curl http://localhost:%d/api/v1/sessions\n", cfg.Hooks.Port)
 		os.Exit(1)
 	}
 	defer func() { _ = store.Close() }()
@@ -96,7 +96,7 @@ func main() {
 	}
 
 	if err := cli.ExecuteWith(deps); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		_, _ = fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
 }
