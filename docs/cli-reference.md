@@ -25,13 +25,11 @@ No global flags. All configuration comes from `~/.config/sentinel/config.toml` (
 
 ## `sentinel start`
 
-Start a new recording session.
+Start a new recording session — launching the daemon automatically if needed.
 
 ```bash
 sentinel start [flags]
 ```
-
-Records the current git HEAD SHA as a **checkpoint** — this is the baseline used by `sentinel recap` to compute `git diff`. Also detects the active AI agent from environment variables.
 
 **Flags**
 
@@ -40,34 +38,54 @@ Records the current git HEAD SHA as a **checkpoint** — this is the baseline us
 | `--agent` | string | auto-detect | Override agent name (`claude`, `copilot`, `cursor`, `vscode`) |
 | `--project` | string | auto-detect | Override project root directory path |
 
-**Agent auto-detection order**
-
-1. `CLAUDE_CODE` environment variable → `claude`
-2. `GITHUB_COPILOT` environment variable → `copilot`
-3. `CURSOR_SESSION` environment variable → `cursor`
-4. Falls back to `unknown` if none match
-
-**Output**
+**Output (first run — daemon not yet running)**
 
 ```
+Daemon starting (logs: ~/.local/share/sentinel/daemon.log)
+Daemon ready on port 7437
+
 Session started: 01JSTK3M7N2P4Q6R8S0T1V2W3X
   Project:    /Users/you/myproject
   Agent:      claude
   Checkpoint: a1b2c3d4
+  Daemon:     http://localhost:7437
+```
+
+**Output (subsequent runs — daemon already up)**
+
+```
+Daemon already running on port 7437
+
+Session started: 01JSTK3M7N2P4Q6R8S0T1V2W4Y
+  Project:    /Users/you/myproject
+  Agent:      claude
+  Checkpoint: b2c3d4e5
+  Daemon:     http://localhost:7437
 ```
 
 **What it does internally**
 
-1. Runs `git rev-parse --show-toplevel` to find the project root
-2. Runs `git rev-parse HEAD` to get the checkpoint SHA
-3. Creates a `Session` record with a ULID-based ID
-4. Persists the session to bbolt
-5. Sets `config/active_session` in bbolt to this session's ID
+1. Reads `~/.config/sentinel/sentinel.pid` to check if the daemon is alive.
+2. **If not running:**
+   a. Calls `closeStore()` to release the current process's bbolt write lock.
+   b. Launches `sentinel serve` as a detached background process (new session ID, logs to `~/.local/share/sentinel/daemon.log`).
+   c. Polls `GET /health` every 250 ms until the daemon responds 200, or times out after 5 seconds.
+3. Calls `POST /api/v1/sessions` on the daemon with the `agent` and `project` values.
+4. The daemon auto-detects `project` (`git rev-parse --show-toplevel`) and `agent` (environment variables) if not provided.
+5. Prints session info and exits — the terminal is free immediately.
+
+**Agent auto-detection order** (inside the daemon)
+
+1. `CLAUDE_CODE` environment variable → `claude`
+2. `GITHUB_COPILOT` environment variable → `copilot`
+3. `CURSOR_SESSION` environment variable → `cursor`
+4. Falls back to `unknown`
 
 **Exit codes**
 
 - `0` — Session created successfully
-- `1` — Store could not be opened (another process holds the lock)
+- `1` — Daemon failed to start (check `~/.local/share/sentinel/daemon.log`)
+- `1` — Daemon did not become ready within 5 seconds
 
 ---
 
@@ -203,6 +221,57 @@ Daemon stopped
 |------|----------|
 | `observe` (default) | Log and record all actions; always return `allow` |
 | `enforce` | Apply policy evaluation; may return `deny` (future Phase 4) |
+
+---
+
+## `sentinel stop`
+
+Stop the SentinelOS daemon gracefully.
+
+```bash
+sentinel stop
+```
+
+Reads the PID from `~/.config/sentinel/sentinel.pid`, sends `SIGTERM`, and waits up to 5 seconds for the process to exit (the daemon responds with graceful shutdown: allows up to 5 seconds for in-flight requests to complete). The PID file is removed by the daemon itself on exit.
+
+**Output**
+
+```
+Stopping daemon (pid 12345)...
+Daemon stopped.
+```
+
+**Errors**
+
+- `daemon is not running` — No PID file found (or it contains PID 0)
+
+---
+
+## `sentinel restart`
+
+Stop the running daemon and immediately start a fresh one in the background.
+
+```bash
+sentinel restart
+```
+
+Equivalent to `sentinel stop && sentinel start` (daemon only, no new session). Use this after changing `~/.config/sentinel/config.toml` settings that require a daemon restart (e.g., port number, mode).
+
+**Output**
+
+```
+Stopping daemon (pid 12345)...
+Previous daemon stopped.
+Daemon starting (logs: ~/.local/share/sentinel/daemon.log)
+Daemon ready on port 7437
+```
+
+If no daemon was running:
+```
+No daemon running, starting fresh.
+Daemon starting (logs: ~/.local/share/sentinel/daemon.log)
+Daemon ready on port 7437
+```
 
 ---
 

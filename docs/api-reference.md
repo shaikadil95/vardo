@@ -203,6 +203,48 @@ Finalizes a session. Called by the agent when the session ends.
 
 ## Sessions API
 
+### `POST /api/v1/sessions`
+
+Create a new recording session via the daemon. This is what `sentinel start` calls internally.
+
+**Request body** (all fields optional — daemon auto-detects when omitted)
+
+```json
+{
+  "agent":   "claude",
+  "project": "/Users/you/myproject"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `agent` | string | Agent identifier. Auto-detected from `CLAUDE_CODE` / `GITHUB_COPILOT` / `CURSOR_SESSION` env vars if empty. |
+| `project` | string | Absolute path to the project root. Auto-detected via `git rev-parse --show-toplevel` if empty. |
+
+**Response**
+
+```json
+{
+  "data": {
+    "id":         "01JSTK3M7N2P4Q6R8S0T1V2W3X",
+    "project":    "/Users/you/myproject",
+    "agent":      "claude",
+    "checkpoint": "a1b2c3d4e5f6...",
+    "started_at": "2026-05-03T01:00:00Z"
+  }
+}
+```
+
+**Errors**
+
+| HTTP | Code | Reason |
+|------|------|--------|
+| 501 | `NOT_IMPLEMENTED` | Daemon was started without a session creator (should not occur in normal use) |
+| 400 | `BAD_REQUEST` | Request body is not valid JSON |
+| 500 | `CREATE_ERROR` | Database error or git detection failure |
+
+---
+
 ### `GET /api/v1/sessions`
 
 List sessions with optional filters.

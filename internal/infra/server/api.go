@@ -1,12 +1,39 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
 	"github.com/vardotech/sentinel/internal/domain"
 )
+
+// handleCreateSession creates a new session via the daemon.
+// Requires the server to be configured with WithSessionCreator.
+func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
+	if s.sessionCreator == nil {
+		writeError(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "session creation not configured")
+		return
+	}
+
+	var req struct {
+		Agent   string `json:"agent"`
+		Project string `json:"project"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid request body")
+		return
+	}
+
+	session, err := s.sessionCreator(r.Context(), req.Agent, req.Project)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "CREATE_ERROR", err.Error())
+		return
+	}
+	writeSuccess(w, session)
+}
 
 // handleListSessions returns sessions matching optional query filters.
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {

@@ -41,38 +41,52 @@ then presents structured session summaries and exports.`,
 	rootCmd.Version = version
 	rootCmd.SetVersionTemplate("sentinel {{.Version}}\n")
 
-	// Add session commands if session service is available.
+	// start — launches daemon if needed, then creates a session via REST API.
+	if deps != nil && deps.Config != nil {
+		rootCmd.AddCommand(newStartCmd(deps.Config, deps.CloseStore))
+	}
+
+	// end — ends the active (or specified) session.
 	if deps != nil && deps.SessionService != nil {
-		rootCmd.AddCommand(newStartCmd(deps.SessionService))
 		rootCmd.AddCommand(newEndCmd(deps.SessionService))
 	}
 
-	// Add recap command if both services are available.
+	// recap — summarise a session.
 	if deps != nil && deps.SessionService != nil && deps.RecapService != nil {
 		rootCmd.AddCommand(newRecapCmd(deps.SessionService, deps.RecapService))
 	}
 
-	// Add history command.
+	// history — list past sessions.
 	if deps != nil && deps.SessionService != nil {
 		rootCmd.AddCommand(newHistoryCmd(deps.SessionService))
 	}
 
-	// Add commit command.
+	// commit — generate a conventional-commit message from a session.
 	if deps != nil && deps.SessionService != nil && deps.Store != nil && deps.CommitGen != nil {
 		rootCmd.AddCommand(newCommitCmd(deps.SessionService, deps.Store, deps.CommitGen))
 	}
 
-	// Add export command.
+	// export — write session data to a file.
 	if deps != nil && deps.SessionService != nil && deps.ExportService != nil {
 		rootCmd.AddCommand(newExportCmd(deps.SessionService, deps.ExportService))
 	}
 
-	// Add serve command if config and server factory are available.
+	// serve — run the HTTP daemon in the foreground.
 	if deps != nil && deps.Config != nil && deps.ServerFactory != nil {
 		rootCmd.AddCommand(newServeCmd(deps.Config, deps.ServerFactory))
 	}
 
-	// Add init command (only needs config).
+	// stop — send SIGTERM to the running daemon.
+	if deps != nil && deps.Config != nil {
+		rootCmd.AddCommand(newStopCmd(deps.Config))
+	}
+
+	// restart — stop daemon then launch fresh one in background.
+	if deps != nil && deps.Config != nil {
+		rootCmd.AddCommand(newRestartCmd(deps.Config))
+	}
+
+	// init — one-time configuration wizard.
 	if deps != nil {
 		rootCmd.AddCommand(newInitCmd(deps))
 	}
@@ -89,6 +103,10 @@ type Dependencies struct {
 	Store          port.SessionStore
 	Config         *config.Config
 	ServerFactory  func() *server.Server
+	// CloseStore releases the underlying store (e.g. bbolt) so the daemon
+	// process can acquire the write lock. Called by 'sentinel start' before
+	// launching the daemon. It is safe to call multiple times.
+	CloseStore func() error
 }
 
 // ExecuteWith runs the CLI with provided dependencies.

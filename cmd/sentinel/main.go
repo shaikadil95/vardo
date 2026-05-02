@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 
 	commitAdapter "github.com/vardotech/sentinel/internal/adapter/commit"
 	bashExporter "github.com/vardotech/sentinel/internal/adapter/exporter/bash"
@@ -59,6 +61,15 @@ func main() {
 	}
 	defer func() { _ = storeCloser() }()
 
+	// closeStoreOnce wraps storeCloser so it is idempotent; 'sentinel start'
+	// calls this before launching the daemon to release the bbolt write lock.
+	var closeOnce sync.Once
+	closeStoreOnce := func() error {
+		var closeErr error
+		closeOnce.Do(func() { closeErr = storeCloser() })
+		return closeErr
+	}
+
 	// Core services.
 	sessionSvc := app.NewSessionService(store)
 	normalizer := risk.New()
@@ -97,7 +108,13 @@ func main() {
 				Port:    cfg.Hooks.Port,
 				Mode:    cfg.Hooks.Mode,
 				Version: "dev",
-			}, hookSvc, boltStore)
+			}, hookSvc, boltStore).
+				WithSessionCreator(func(ctx context.Context, agent, project string) (domain.Session, error) {
+					return sessionSvc.StartSession(ctx, app.StartOptions{
+						Agent:       agent,
+						ProjectRoot: project,
+					})
+				})
 		}
 	}
 
@@ -109,6 +126,7 @@ func main() {
 		Store:          store,
 		Config:         &cfg,
 		ServerFactory:  serverFactory,
+		CloseStore:     closeStoreOnce,
 	}
 
 	if err := cli.ExecuteWith(deps); err != nil {

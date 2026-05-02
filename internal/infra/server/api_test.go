@@ -10,6 +10,71 @@ import (
 	"github.com/vardotech/sentinel/internal/domain"
 )
 
+// TestCreateSession verifies that POST /api/v1/sessions creates a session
+// when a sessionCreator is configured.
+func TestCreateSession(t *testing.T) {
+	want := domain.Session{
+		ID:      "sess-new",
+		Agent:   "claude",
+		Project: "/my/project",
+	}
+
+	creator := func(_ context.Context, agent, project string) (domain.Session, error) {
+		want.Agent = agent
+		want.Project = project
+		return want, nil
+	}
+
+	srv := newTestServerWithStore(&mockHandler{}, &mockStore{}).
+		WithSessionCreator(creator)
+
+	rr := doRequest(t, srv, http.MethodPost, "/api/v1/sessions", map[string]string{
+		"agent":   "claude",
+		"project": "/my/project",
+	})
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d; body: %s", rr.Code, http.StatusOK, rr.Body.String())
+	}
+
+	body := decodeBody(t, rr)
+	data, ok := body["data"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected data object, got: %v", body)
+	}
+	if data["id"] != "sess-new" {
+		t.Errorf("id = %v, want sess-new", data["id"])
+	}
+}
+
+// TestCreateSession_NoCreator verifies that POST /api/v1/sessions returns 501
+// when no sessionCreator has been configured.
+func TestCreateSession_NoCreator(t *testing.T) {
+	srv := newTestServerWithStore(&mockHandler{}, &mockStore{})
+
+	rr := doRequest(t, srv, http.MethodPost, "/api/v1/sessions", map[string]string{"agent": "claude"})
+
+	if rr.Code != http.StatusNotImplemented {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusNotImplemented)
+	}
+}
+
+// TestCreateSession_EmptyBody verifies that an empty body results in a session
+// with empty agent/project strings (not an error).
+func TestCreateSession_EmptyBody(t *testing.T) {
+	creator := func(_ context.Context, agent, project string) (domain.Session, error) {
+		return domain.Session{ID: "sess-empty", Agent: agent, Project: project}, nil
+	}
+	srv := newTestServerWithStore(&mockHandler{}, &mockStore{}).
+		WithSessionCreator(creator)
+
+	// doRequest encodes nil as an empty body; the handler decodes it to {}.
+	rr := doRequest(t, srv, http.MethodPost, "/api/v1/sessions", nil)
+	if rr.Code != http.StatusOK {
+		t.Errorf("empty body should be 200 (agent/project are optional), got %d", rr.Code)
+	}
+}
+
 func TestListSessions(t *testing.T) {
 	now := time.Now()
 	store := &mockStore{

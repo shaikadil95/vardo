@@ -8,21 +8,23 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vardotech/sentinel/internal/domain"
 	"github.com/vardotech/sentinel/internal/port"
 )
 
 // Server is the SentinelOS HTTP daemon that receives hook events from
 // AI agents and serves the REST API.
 type Server struct {
-	httpServer  *http.Server
-	mu          sync.RWMutex
-	listener    net.Listener
-	handler     port.HookHandler
-	store       port.SessionStore
-	startTime   time.Time
-	version     string
-	mode        string
-	EventBroker *EventBroker
+	httpServer     *http.Server
+	mu             sync.RWMutex
+	listener       net.Listener
+	handler        port.HookHandler
+	store          port.SessionStore
+	sessionCreator func(ctx context.Context, agent, project string) (domain.Session, error)
+	startTime      time.Time
+	version        string
+	mode           string
+	EventBroker    *EventBroker
 }
 
 // Config holds the settings needed to create a Server.
@@ -54,6 +56,7 @@ func New(cfg Config, handler port.HookHandler, store port.SessionStore) *Server 
 	mux.HandleFunc("POST /hooks/session-end", s.handleSessionEnd)
 
 	// REST API (specific routes before parameterized ones)
+	mux.HandleFunc("POST /api/v1/sessions", s.handleCreateSession)
 	mux.HandleFunc("GET /api/v1/sessions/active", s.handleGetActiveSession)
 	mux.HandleFunc("GET /api/v1/sessions/{id}", s.handleGetSession)
 	mux.HandleFunc("GET /api/v1/sessions/{id}/actions", s.handleGetActions)
@@ -121,6 +124,13 @@ func (s *Server) ListenAddr() string {
 		return ""
 	}
 	return s.listener.Addr().String()
+}
+
+// WithSessionCreator attaches a callback the server uses for POST /api/v1/sessions.
+// This is optional; the endpoint returns 501 when no creator is configured.
+func (s *Server) WithSessionCreator(f func(ctx context.Context, agent, project string) (domain.Session, error)) *Server {
+	s.sessionCreator = f
+	return s
 }
 
 // handleHealth returns server status information.

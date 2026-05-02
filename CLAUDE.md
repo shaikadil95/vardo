@@ -1,0 +1,59 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+**SentinelOS** — an AI agent action recorder and safety checker. It intercepts tool calls from Claude Code, Copilot CLI, VS Code, and Cursor via HTTP hooks, records file edits/shell commands/package installs into sessions, classifies risk, and exports structured summaries (Fix Recipes, bash replay scripts, JSON) or Conventional Commit messages.
+
+## Commands
+
+```bash
+make build        # compile → bin/sentinel
+make test         # go test -race -count=1 ./...
+make lint         # golangci-lint run ./...
+make fmt          # go fmt + goimports
+make vet          # go vet ./...
+make all          # lint + test + build
+make tidy         # go mod tidy
+make run ARGS=""  # go run ./cmd/sentinel/... with args
+make clean        # remove bin/ and go build cache
+
+# Single test
+go test -race ./internal/domain -run TestNewID_IsUnique
+go test -race -v ./internal/app -run TestNoiseFilter
+```
+
+## Architecture
+
+The project uses **hexagonal architecture** (ports & adapters). The layers are strictly ordered — outer layers depend on inner ones, never the reverse:
+
+```
+domain → port → app → adapter → infra
+```
+
+- **`internal/domain/`** — pure Go structs and enums with zero external imports. `ActionType`, `RiskClass`, `Decision`, `Session`, `HookEvent`, `RawInput` (sealed interface with 4 implementations) all live here.
+- **`internal/port/`** — Go interfaces that define the contracts between layers (`SessionStore`, `Ingester`, `Normalizer`, `PolicyEvaluator`, `Exporter`, `HookHandler`, `CommitGenerator`).
+- **`internal/app/`** — application services that orchestrate ports: `SessionService` (session lifecycle), `HookService` (normalize → classify → policy → record pipeline), `RecapService` (multi-ingester coordination), `ExportService` (chain-of-responsibility dispatch), `NoiseFilter` (3 levels: aggressive/moderate/verbose).
+- **`internal/adapter/`** — concrete implementations of the port interfaces:
+  - `store/bbolt` — embedded KV store (ACID, crash-safe). `store/httpstore` — HTTP-backed fallback.
+  - `ingester/gitdiff`, `ingester/lockfile`, `ingester/shellhist`, `ingester/hook` — parse git diffs, npm/yarn lockfiles, zsh/bash history, and agent hook payloads respectively.
+  - `normalizer/risk` — rule-based risk classifier.
+  - `policy/noop` — always-allow evaluator (Phase 0 placeholder).
+  - `exporter/markdown`, `exporter/bash`, `exporter/json` — export format implementations.
+  - `commit/` — Conventional Commits message generator.
+- **`internal/infra/`** — I/O boundary:
+  - `server/` — Go 1.22+ `net/http` HTTP daemon. `hooks.go` receives `POST /hooks/*` from agents; `api.go` serves `GET|POST /api/v1/*`; `sse.go` streams real-time events to IDE extensions.
+  - `cli/` — Cobra commands (`start`, `end`, `recap`, `serve`, `init`, `export`, `commit`, `history`).
+  - `config/` — TOML config via koanf with defaults.
+  - `detector/` — detects which agent/IDE is running (Claude Code, Copilot CLI, VS Code, Cursor).
+- **`ui/`** — terminal rendering with lipgloss (color palette, recap view).
+- **`cmd/sentinel/main.go`** — entry point; wires all dependencies via manual injection.
+
+## Key Design Constraints
+
+- The `domain` package must stay free of external imports — violations break the architecture invariant.
+- `RawInput` is a sealed interface (unexported method); all implementations must live inside `internal/domain`.
+- Storage uses ULID keys (`internal/domain/id.go`) — lexicographically time-sorted, crash-safe via bbolt transactions.
+- The server uses Go 1.22+ routing (`method path` patterns in `http.NewServeMux`); do not downgrade to gorilla/mux or similar.
+- CI runs golangci-lint v2.12.1 — run `make lint` before committing to catch issues early.

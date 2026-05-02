@@ -105,38 +105,41 @@ Detected agents:
 
 The generated configs are **committable** — your whole team gets hook integration on `git clone`.
 
-### Step 2 — Start the Daemon
-
-```bash
-sentinel serve
-# SentinelOS daemon starting on port 7437 (mode: observe)
-```
-
-The daemon runs in the foreground. It uses a PID file (`~/.config/sentinel/sentinel.pid`) to prevent double-starts. Send `Ctrl+C` or `SIGTERM` for graceful shutdown.
-
-To run it in the background:
-```bash
-sentinel serve &
-```
-
-### Step 3 — Start a Session
+### Step 2 — Start a Session
 
 ```bash
 sentinel start
 ```
 
-Output:
+That's it. `sentinel start` does everything automatically:
+
+1. **Checks the PID file** — is the daemon already running?
+2. **If not**, launches `sentinel serve` as a detached background process (logs go to `~/.local/share/sentinel/daemon.log`) and polls `/health` until the daemon is ready (up to 5 seconds).
+3. **Calls `POST /api/v1/sessions`** on the daemon — the daemon detects your project root and git HEAD checkpoint, creates the session, and returns the session ID.
+4. **Prints session info and exits** — your terminal is free for normal work immediately.
+
+Example output:
 ```
+Daemon starting (logs: ~/.local/share/sentinel/daemon.log)
+Daemon ready on port 7437
+
 Session started: 01JSTK3M7N2P4Q6R8S0T1V2W3X
   Project:    /Users/you/myproject
   Agent:      claude
   Checkpoint: a1b2c3d4
+  Daemon:     http://localhost:7437
 ```
 
-`sentinel start` does three things:
-1. Runs `git rev-parse --show-toplevel` to find the project root.
-2. Runs `git rev-parse HEAD` to snapshot the current commit SHA as a **checkpoint** — used later for `git diff`.
-3. Detects the agent from environment variables (`CLAUDE_CODE`, `GITHUB_COPILOT`, `CURSOR_SESSION`).
+If the daemon was already running from a previous `sentinel start`, the output skips straight to the session line:
+```
+Daemon already running on port 7437
+
+Session started: 01JSTK3M7N2P4Q6R8S0T1V2W3X
+  ...
+```
+
+{: .note }
+`sentinel serve` still exists for advanced use-cases where you want the daemon running in the foreground (e.g., watching logs live). But for everyday use, `sentinel start` handles everything.
 
 ### Step 4 — Use Your AI Agent
 
@@ -212,6 +215,20 @@ Session ended: 01JSTK3M7N2P4Q6R8S0T1V2W3X
 ```
 
 This finalizes the session stats in the database and clears the active session pointer.
+
+### Daemon Management
+
+The daemon started by `sentinel start` keeps running across multiple sessions. To manage its lifecycle:
+
+```bash
+sentinel stop      # Send SIGTERM and wait for graceful shutdown
+sentinel restart   # Stop the running daemon and start a fresh one
+```
+
+You can also view daemon output by tailing the log file:
+```bash
+tail -f ~/.local/share/sentinel/daemon.log
+```
 
 ---
 
