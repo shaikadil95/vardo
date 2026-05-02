@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/vardotech/sentinel/internal/app"
 	"github.com/vardotech/sentinel/internal/domain"
@@ -19,11 +20,11 @@ func RenderRecap(result *app.RecapResult) string {
 	// Session info
 	b.WriteString(StyleSubheader.Render("Session"))
 	b.WriteString("\n")
-	b.WriteString(fmt.Sprintf("  ID:       %s\n", StyleMuted.Render(result.Session.ID)))
-	b.WriteString(fmt.Sprintf("  Agent:    %s\n", result.Session.Agent))
-	b.WriteString(fmt.Sprintf("  Duration: %s\n", result.Duration.Truncate(1000000000).String())) // truncate to seconds
-	b.WriteString(fmt.Sprintf("  Actions:  %d (%d mutations, %d observations)\n",
-		result.Summary.TotalActions, result.Summary.Mutations, result.Summary.Observations))
+	fmt.Fprintf(&b, "  ID:       %s\n", StyleMuted.Render(result.Session.ID))
+	fmt.Fprintf(&b, "  Agent:    %s\n", result.Session.Agent)
+	fmt.Fprintf(&b, "  Duration: %s\n", result.Duration.Truncate(time.Second).String())
+	fmt.Fprintf(&b, "  Actions:  %d (%d mutations, %d observations)\n",
+		result.Summary.TotalActions, result.Summary.Mutations, result.Summary.Observations)
 	b.WriteString("\n")
 
 	// Packages

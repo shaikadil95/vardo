@@ -163,7 +163,9 @@ func TestHookResponse_JSON(t *testing.T) {
 	}
 	data, _ = json.Marshal(deny)
 	var parsed map[string]any
-	json.Unmarshal(data, &parsed)
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("Unmarshal deny response: %v", err)
+	}
 	if parsed["decision"] != "deny" {
 		t.Errorf("deny response missing decision field")
 	}

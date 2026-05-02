@@ -56,17 +56,17 @@ func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen p
 			}
 
 			// Display the message.
-			fmt.Fprintln(cmd.OutOrStdout(), "━━━ Generated Commit Message ━━━")
-			fmt.Fprintln(cmd.OutOrStdout())
-			fmt.Fprintln(cmd.OutOrStdout(), msg.Full())
-			fmt.Fprintln(cmd.OutOrStdout())
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "━━━ Generated Commit Message ━━━")
+			_, _ = fmt.Fprintln(cmd.OutOrStdout())
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), msg.Full())
+			_, _ = fmt.Fprintln(cmd.OutOrStdout())
 
 			// --clipboard: copy to clipboard.
 			if clipboard {
 				if err := copyToClipboard(msg.Full()); err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: clipboard copy failed: %v\n", err)
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: clipboard copy failed: %v\n", err)
 				} else {
-					fmt.Fprintln(cmd.OutOrStdout(), "📋 Copied to clipboard")
+					_, _ = fmt.Fprintln(cmd.OutOrStdout(), "📋 Copied to clipboard")
 				}
 			}
 

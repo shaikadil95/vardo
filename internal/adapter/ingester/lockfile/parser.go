@@ -179,7 +179,7 @@ func extractNPMPackages(data []byte) map[string]npmPackage {
 
 	// v2 fallback: dependencies field
 	for name, dep := range lockfile.Dependencies {
-		result[name] = npmPackage{Version: dep.Version, Dev: dep.Dev}
+		result[name] = npmPackage(dep)
 	}
 
 	return result

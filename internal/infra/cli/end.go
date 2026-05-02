@@ -31,10 +31,10 @@ func newEndCmd(sessionSvc *app.SessionService) *cobra.Command {
 				duration = session.EndedAt.Sub(session.StartedAt).Truncate(time.Second).String()
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "Session ended: %s\n", session.ID)
-			fmt.Fprintf(cmd.OutOrStdout(), "  Duration:   %s\n", duration)
-			fmt.Fprintf(cmd.OutOrStdout(), "  Actions:    %d\n", session.Stats.TotalActions)
-			fmt.Fprintf(cmd.OutOrStdout(), "  Mutations:  %d\n", session.Stats.Mutations)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Session ended: %s\n", session.ID)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Duration:   %s\n", duration)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Actions:    %d\n", session.Stats.TotalActions)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Mutations:  %d\n", session.Stats.Mutations)
 			return nil
 		},
 	}

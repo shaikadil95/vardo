@@ -36,7 +36,7 @@ func newHistoryCmd(svc *app.SessionService) *cobra.Command {
 			}
 
 			output := renderHistoryTable(sessions)
-			fmt.Fprint(cmd.OutOrStdout(), output)
+			_, _ = fmt.Fprint(cmd.OutOrStdout(), output)
 			return nil
 		},
 	}

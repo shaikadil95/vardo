@@ -39,7 +39,7 @@ func newRecapCmd(sessionSvc *app.SessionService, recapSvc *app.RecapService) *co
 			}
 
 			output := ui.RenderRecap(result)
-			fmt.Fprint(cmd.OutOrStdout(), output)
+			_, _ = fmt.Fprint(cmd.OutOrStdout(), output)
 
 			// Report non-fatal errors.
 			for _, ie := range result.IngestErrors {

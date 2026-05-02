@@ -19,8 +19,22 @@ func newTestStore(t *testing.T) *bbolt.Store {
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
-	t.Cleanup(func() { store.Close() })
+	t.Cleanup(func() { _ = store.Close() })
 	return store
+}
+
+func mustCreateSession(t *testing.T, store *bbolt.Store, ctx context.Context, session domain.Session) {
+	t.Helper()
+	if err := store.CreateSession(ctx, session); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+}
+
+func mustRecordAction(t *testing.T, store *bbolt.Store, ctx context.Context, sessionID string, action domain.ActionRequest) {
+	t.Helper()
+	if err := store.RecordAction(ctx, sessionID, action); err != nil {
+		t.Fatalf("RecordAction: %v", err)
+	}
 }
 
 func TestCreateAndGetSession(t *testing.T) {
@@ -77,7 +91,7 @@ func TestEndSession(t *testing.T) {
 		StartedAt: time.Now().UTC(),
 		Agent:     "claude-code",
 	}
-	store.CreateSession(ctx, session)
+	mustCreateSession(t, store, ctx, session)
 
 	// Record some actions first
 	action := domain.ActionRequest{
@@ -90,7 +104,7 @@ func TestEndSession(t *testing.T) {
 		Source:     domain.SourceHook,
 		Decision:   domain.DecisionAllow,
 	}
-	store.RecordAction(ctx, session.ID, action)
+	mustRecordAction(t, store, ctx, session.ID, action)
 
 	if err := store.EndSession(ctx, session.ID); err != nil {
 		t.Fatalf("EndSession: %v", err)
@@ -113,8 +127,10 @@ func TestEndSession_AlreadyClosed(t *testing.T) {
 	ctx := context.Background()
 
 	session := domain.Session{ID: domain.NewID(), StartedAt: time.Now().UTC()}
-	store.CreateSession(ctx, session)
-	store.EndSession(ctx, session.ID)
+	mustCreateSession(t, store, ctx, session)
+	if err := store.EndSession(ctx, session.ID); err != nil {
+		t.Fatalf("EndSession: %v", err)
+	}
 
 	err := store.EndSession(ctx, session.ID)
 	if err != domain.ErrSessionClosed {
@@ -128,7 +144,7 @@ func TestRecordAndGetActions(t *testing.T) {
 
 	sessionID := domain.NewID()
 	session := domain.Session{ID: sessionID, StartedAt: time.Now().UTC()}
-	store.CreateSession(ctx, session)
+	mustCreateSession(t, store, ctx, session)
 
 	// Record actions with sequential ULIDs
 	actions := []domain.ActionRequest{
@@ -169,7 +185,7 @@ func TestListSessions_WithFilter(t *testing.T) {
 		{ID: domain.NewID(), StartedAt: time.Now().UTC(), Agent: "claude-code", Project: "/project-a"},
 	}
 	for _, s := range sessions {
-		store.CreateSession(ctx, s)
+		mustCreateSession(t, store, ctx, s)
 	}
 
 	// Filter by agent
@@ -196,8 +212,8 @@ func TestDeleteSession(t *testing.T) {
 	ctx := context.Background()
 
 	session := domain.Session{ID: domain.NewID(), StartedAt: time.Now().UTC()}
-	store.CreateSession(ctx, session)
-	store.RecordAction(ctx, session.ID, domain.ActionRequest{
+	mustCreateSession(t, store, ctx, session)
+	mustRecordAction(t, store, ctx, session.ID, domain.ActionRequest{
 		ID: domain.NewID(), SessionID: session.ID, ActionType: domain.ActionWriteFile,
 	})
 
@@ -225,11 +241,11 @@ func TestPruneBefore(t *testing.T) {
 
 	// Create old ended session
 	oldSession := domain.Session{ID: domain.NewID(), StartedAt: old, EndedAt: &old}
-	store.CreateSession(ctx, oldSession)
+	mustCreateSession(t, store, ctx, oldSession)
 
 	// Create recent active session
 	recentSession := domain.Session{ID: domain.NewID(), StartedAt: recent}
-	store.CreateSession(ctx, recentSession)
+	mustCreateSession(t, store, ctx, recentSession)
 
 	// Prune sessions ended before 90 days ago
 	cutoff := time.Now().Add(-90 * 24 * time.Hour)
@@ -268,14 +284,18 @@ func TestActiveSession(t *testing.T) {
 	}
 
 	// Set active session
-	store.SetActiveSession(ctx, "ses_abc123")
+	if err := store.SetActiveSession(ctx, "ses_abc123"); err != nil {
+		t.Fatalf("SetActiveSession: %v", err)
+	}
 	id, _ = store.GetActiveSession(ctx)
 	if id != "ses_abc123" {
 		t.Errorf("expected ses_abc123, got %s", id)
 	}
 
 	// Clear active session
-	store.ClearActiveSession(ctx)
+	if err := store.ClearActiveSession(ctx); err != nil {
+		t.Fatalf("ClearActiveSession: %v", err)
+	}
 	id, _ = store.GetActiveSession(ctx)
 	if id != "" {
 		t.Errorf("expected empty after clear, got %s", id)
@@ -291,7 +311,7 @@ func TestStoreLocked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first open: %v", err)
 	}
-	defer store1.Close()
+	defer func() { _ = store1.Close() }()
 
 	// Second open should fail with ErrStoreLocked
 	_, err = bbolt.New(path)
@@ -316,11 +336,13 @@ func BenchmarkRecordAction(b *testing.B) {
 	if err != nil {
 		b.Fatalf("create store: %v", err)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	ctx := context.Background()
 	sessionID := domain.NewID()
-	store.CreateSession(ctx, domain.Session{ID: sessionID, StartedAt: time.Now().UTC()})
+	if err := store.CreateSession(ctx, domain.Session{ID: sessionID, StartedAt: time.Now().UTC()}); err != nil {
+		b.Fatalf("CreateSession: %v", err)
+	}
 
 	action := domain.ActionRequest{
 		SessionID:  sessionID,

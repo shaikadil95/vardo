@@ -69,7 +69,7 @@ Formats:
 			}
 
 			// Default: stdout.
-			fmt.Fprint(cmd.OutOrStdout(), string(data))
+			_, _ = fmt.Fprint(cmd.OutOrStdout(), string(data))
 			return nil
 		},
 	}

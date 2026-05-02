@@ -44,7 +44,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "        curl http://localhost:%d/api/v1/sessions\n", cfg.Hooks.Port)
 		os.Exit(1)
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 
 	// Core services.
 	sessionSvc := app.NewSessionService(store)

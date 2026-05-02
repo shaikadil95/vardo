@@ -16,6 +16,7 @@ import (
 
 	"github.com/vardotech/sentinel/internal/domain"
 	bolt "go.etcd.io/bbolt"
+	berrors "go.etcd.io/bbolt/errors"
 )
 
 var (
@@ -38,7 +39,7 @@ func New(path string) (*Store, error) {
 		Timeout: 2 * time.Second,
 	})
 	if err != nil {
-		if err == bolt.ErrTimeout {
+		if err == berrors.ErrTimeout {
 			return nil, fmt.Errorf("%w: %s", domain.ErrStoreLocked, path)
 		}
 		return nil, fmt.Errorf("open bbolt: %w", err)
@@ -54,7 +55,7 @@ func New(path string) (*Store, error) {
 		return nil
 	})
 	if err != nil {
-		db.Close()
+		_ = db.Close()
 		return nil, fmt.Errorf("init buckets: %w", err)
 	}
 

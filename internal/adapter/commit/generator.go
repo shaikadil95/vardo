@@ -184,10 +184,7 @@ func isConfigFile(path string) bool {
 			return true
 		}
 	}
-	if base == "makefile" {
-		return true
-	}
-	return false
+	return base == "makefile"
 }
 
 // determineType picks the conventional commit type from the stats.

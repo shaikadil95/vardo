@@ -112,7 +112,7 @@ func (p *Parser) parseZshHistory(path string, start, end time.Time) ([]HistoryEn
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	var entries []HistoryEntry
 	scanner := bufio.NewScanner(f)
@@ -222,7 +222,7 @@ func (p *Parser) parseBashHistory(path string, start, end time.Time) ([]HistoryE
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	var entries []HistoryEntry
 	scanner := bufio.NewScanner(f)

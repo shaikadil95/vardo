@@ -82,12 +82,6 @@ func defaultExporters() []mockExporter {
 	}
 }
 
-func toExporterSlice(mocks []mockExporter) []interface {
-	Export(context.Context, domain.Session, []domain.ActionRequest, domain.ExportFormat) ([]byte, error)
-} {
-	return nil // unused — helper below builds port.Exporter slice
-}
-
 func buildService(store *mockExportStore, mocks []mockExporter, filter *NoiseFilter) *ExportService {
 	// Build a slice typed through the interface by wrapping pointers.
 	exporters := make([]interface {

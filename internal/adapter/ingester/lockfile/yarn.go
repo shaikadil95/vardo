@@ -8,12 +8,6 @@ import (
 	"github.com/vardotech/sentinel/internal/domain"
 )
 
-// yarnEntry holds a parsed yarn.lock entry.
-type yarnEntry struct {
-	Name    string
-	Version string
-}
-
 var (
 	// Matches: "package-name@^1.0.0":
 	yarnPackageHeader = regexp.MustCompile(`^"?(@?[^@"]+)@[^"]*"?:`)

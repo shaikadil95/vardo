@@ -30,7 +30,7 @@ Use the REST API (localhost:7437/api/v1/*) to query sessions while the daemon is
 			if err := server.WritePID(pidPath); err != nil {
 				return fmt.Errorf("writing PID: %w", err)
 			}
-			defer server.RemovePID(pidPath)
+			defer func() { _ = server.RemovePID(pidPath) }()
 
 			srv := serverFactory()
 
