@@ -44,9 +44,9 @@ then presents structured session summaries and exports.`,
 		rootCmd.AddCommand(newEndCmd(deps.SessionService))
 	}
 
-	// Add recap command if recap service is available.
-	if deps != nil && deps.RecapService != nil {
-		rootCmd.AddCommand(newRecapCmd(deps.RecapService))
+	// Add recap command if both services are available.
+	if deps != nil && deps.SessionService != nil && deps.RecapService != nil {
+		rootCmd.AddCommand(newRecapCmd(deps.SessionService, deps.RecapService))
 	}
 
 	return rootCmd
@@ -56,15 +56,6 @@ then presents structured session summaries and exports.`,
 type Dependencies struct {
 	SessionService *app.SessionService
 	RecapService   *app.RecapService
-}
-
-// Execute runs the CLI with full dependency injection.
-// This is the main entry point called from cmd/sentinel/main.go.
-func Execute() error {
-	// For now, build with nil deps (commands that need services check for nil).
-	// Full wiring happens in main.go once the store is opened.
-	cmd := NewRootCmd(nil)
-	return cmd.Execute()
 }
 
 // ExecuteWith runs the CLI with provided dependencies.

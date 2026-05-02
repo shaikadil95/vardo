@@ -8,9 +8,8 @@ import (
 	"github.com/vardotech/sentinel/internal/ui"
 )
 
-func newRecapCmd(recapSvc *app.RecapService) *cobra.Command {
+func newRecapCmd(sessionSvc *app.SessionService, recapSvc *app.RecapService) *cobra.Command {
 	var sessionID string
-	var format string
 
 	cmd := &cobra.Command{
 		Use:   "recap [session-id]",
@@ -22,8 +21,16 @@ func newRecapCmd(recapSvc *app.RecapService) *cobra.Command {
 				sessionID = args[0]
 			}
 
+			// If no session ID given, look up the active session.
 			if sessionID == "" {
-				return fmt.Errorf("session ID required (use 'sentinel recap <id>' or ensure an active session)")
+				activeID, err := sessionSvc.GetActiveSessionID(cmd.Context())
+				if err != nil {
+					return fmt.Errorf("looking up active session: %w", err)
+				}
+				if activeID == "" {
+					return fmt.Errorf("no active session — use 'sentinel start' first or specify a session ID")
+				}
+				sessionID = activeID
 			}
 
 			result, err := recapSvc.Recap(cmd.Context(), sessionID)
@@ -31,14 +38,8 @@ func newRecapCmd(recapSvc *app.RecapService) *cobra.Command {
 				return err
 			}
 
-			switch format {
-			case "json":
-				// TODO: JSON output for piping
-				fmt.Fprintf(cmd.OutOrStdout(), "JSON output not yet implemented\n")
-			default:
-				output := ui.RenderRecap(result)
-				fmt.Fprint(cmd.OutOrStdout(), output)
-			}
+			output := ui.RenderRecap(result)
+			fmt.Fprint(cmd.OutOrStdout(), output)
 
 			// Report non-fatal errors.
 			for _, ie := range result.IngestErrors {
@@ -50,7 +51,6 @@ func newRecapCmd(recapSvc *app.RecapService) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&sessionID, "session", "", "Session ID (defaults to active session)")
-	cmd.Flags().StringVarP(&format, "format", "f", "terminal", "Output format: terminal, json")
 
 	return cmd
 }

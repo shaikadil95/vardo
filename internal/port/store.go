@@ -37,4 +37,13 @@ type SessionStore interface {
 	// PruneBefore deletes all sessions (and their actions) that ended before the given time.
 	// Returns the number of sessions deleted.
 	PruneBefore(ctx context.Context, before time.Time) (int, error)
+
+	// SetActiveSession stores the currently active session ID.
+	SetActiveSession(ctx context.Context, sessionID string) error
+
+	// GetActiveSession returns the currently active session ID, or empty string if none.
+	GetActiveSession(ctx context.Context) (string, error)
+
+	// ClearActiveSession removes the active session marker.
+	ClearActiveSession(ctx context.Context) error
 }

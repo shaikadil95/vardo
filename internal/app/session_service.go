@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -54,18 +53,34 @@ func (s *SessionService) StartSession(ctx context.Context, opts StartOptions) (d
 		return domain.Session{}, fmt.Errorf("creating session: %w", err)
 	}
 
+	// Mark as active session.
+	if err := s.store.SetActiveSession(ctx, session.ID); err != nil {
+		return domain.Session{}, fmt.Errorf("setting active session: %w", err)
+	}
+
 	return session, nil
 }
 
 // EndSession finalizes the active session, computing stats.
+// If sessionID is empty, looks up the currently active session.
 func (s *SessionService) EndSession(ctx context.Context, sessionID string) (domain.Session, error) {
 	if sessionID == "" {
-		return domain.Session{}, domain.ErrNoActiveSession
+		activeID, err := s.store.GetActiveSession(ctx)
+		if err != nil {
+			return domain.Session{}, fmt.Errorf("looking up active session: %w", err)
+		}
+		if activeID == "" {
+			return domain.Session{}, domain.ErrNoActiveSession
+		}
+		sessionID = activeID
 	}
 
 	if err := s.store.EndSession(ctx, sessionID); err != nil {
 		return domain.Session{}, fmt.Errorf("ending session: %w", err)
 	}
+
+	// Clear active session marker.
+	_ = s.store.ClearActiveSession(ctx)
 
 	session, err := s.store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -73,6 +88,11 @@ func (s *SessionService) EndSession(ctx context.Context, sessionID string) (doma
 	}
 
 	return session, nil
+}
+
+// GetActiveSessionID returns the current active session ID, or empty string.
+func (s *SessionService) GetActiveSessionID(ctx context.Context) (string, error) {
+	return s.store.GetActiveSession(ctx)
 }
 
 // GetSession retrieves a session by ID.
@@ -128,8 +148,8 @@ func getGitHEAD(dir string) string {
 
 // detectAgent looks for known agent indicators.
 func detectAgent() string {
-	// Check environment variables that agents set.
-	if os.Getenv("CLAUDE_CODE") != "" || os.Getenv("ANTHROPIC_API_KEY") != "" {
+	// Check environment variables that agents explicitly set during sessions.
+	if os.Getenv("CLAUDE_CODE") != "" {
 		return "claude"
 	}
 	if os.Getenv("GITHUB_COPILOT") != "" {
@@ -137,14 +157,6 @@ func detectAgent() string {
 	}
 	if os.Getenv("CURSOR_SESSION") != "" {
 		return "cursor"
-	}
-
-	// Check for agent config directories.
-	home, _ := os.UserHomeDir()
-	if home != "" {
-		if _, err := os.Stat(filepath.Join(home, ".claude")); err == nil {
-			return "claude"
-		}
 	}
 
 	return "unknown"

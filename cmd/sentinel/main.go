@@ -31,12 +31,9 @@ func main() {
 	// Open bbolt store (timeout is built into bbolt.New).
 	store, err := bbolt.New(cfg.DatabasePath())
 	if err != nil {
-		// If locked, fall back to CLI without store (version, help still work).
-		fmt.Fprintf(os.Stderr, "warning: opening store: %v (some commands unavailable)\n", err)
-		if err := cli.Execute(); err != nil {
-			os.Exit(1)
-		}
-		return
+		fmt.Fprintf(os.Stderr, "error: cannot open store: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hint: another sentinel process may be running (daemon holds lock)\n")
+		os.Exit(1)
 	}
 	defer store.Close()
 

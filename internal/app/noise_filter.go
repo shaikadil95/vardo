@@ -129,10 +129,28 @@ func (f *NoiseFilter) matchesExcludePattern(target string) bool {
 		if matched, _ := filepath.Match(pattern, filepath.Base(target)); matched {
 			return true
 		}
-		// Handle ** glob (not supported by filepath.Match) via prefix/suffix.
+		// Handle ** glob (not natively supported by filepath.Match).
 		if strings.Contains(pattern, "**") {
-			prefix := strings.Split(pattern, "**")[0]
-			if prefix != "" && strings.HasPrefix(target, prefix) {
+			parts := strings.SplitN(pattern, "**", 2)
+			prefix := parts[0]
+			suffix := ""
+			if len(parts) > 1 {
+				suffix = strings.TrimPrefix(parts[1], "/")
+			}
+
+			// Match: prefix matches start AND suffix matches end/basename.
+			prefixOK := prefix == "" || strings.HasPrefix(target, prefix)
+			suffixOK := suffix == ""
+			if !suffixOK {
+				// Try matching suffix as a glob against the basename or path tail.
+				if matched, _ := filepath.Match(suffix, filepath.Base(target)); matched {
+					suffixOK = true
+				}
+				if matched, _ := filepath.Match(suffix, target); matched {
+					suffixOK = true
+				}
+			}
+			if prefixOK && suffixOK {
 				return true
 			}
 		}

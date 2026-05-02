@@ -100,10 +100,10 @@ func RenderRecap(result *app.RecapResult) string {
 		b.WriteString("\n")
 	}
 
-	// Action menu hint
+	// Footer
 	b.WriteString(StyleMuted.Render("─────────────────────────────────"))
 	b.WriteString("\n")
-	b.WriteString(StyleMuted.Render("[C]opy  [G]enerate commit  [E]xport  [Q]uit"))
+	b.WriteString(StyleMuted.Render("Export: sentinel export --session " + result.Session.ID))
 	b.WriteString("\n")
 
 	return b.String()

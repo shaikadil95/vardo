@@ -100,13 +100,10 @@ func (r *RecapService) Recap(ctx context.Context, sessionID string) (*RecapResul
 
 	var ingestErrors []IngestError
 
-	// Build raw inputs for ingesters.
+	// Build raw inputs from session context and run each ingester.
 	inputs := r.buildInputs(session)
 	for i, ingester := range r.ingesters {
-		if i >= len(inputs) {
-			break
-		}
-		if inputs[i] == nil {
+		if i >= len(inputs) || inputs[i] == nil {
 			continue
 		}
 		actions, err := ingester.Ingest(ctx, inputs[i])
@@ -117,7 +114,6 @@ func (r *RecapService) Recap(ctx context.Context, sessionID string) (*RecapResul
 			})
 			continue
 		}
-		// Set session ID on all ingested actions.
 		for j := range actions {
 			actions[j].SessionID = sessionID
 		}
@@ -158,16 +154,45 @@ func (r *RecapService) Recap(ctx context.Context, sessionID string) (*RecapResul
 	}, nil
 }
 
-// buildInputs creates RawInput values for registered ingesters.
+// buildInputs creates RawInput values by probing what data is available.
+// Inputs are matched to ingesters by position. Each ingester will safely
+// reject inputs that don't match its expected type (returning nil results).
 func (r *RecapService) buildInputs(session domain.Session) []domain.RawInput {
-	var inputs []domain.RawInput
-	for range r.ingesters {
-		inputs = append(inputs, nil) // placeholder
+	inputs := make([]domain.RawInput, len(r.ingesters))
+
+	// Build a git diff input if we have a project root.
+	if session.Project != "" {
+		diffText, statText, err := GetGitDiff(session.Project, session.Checkpoint)
+		if err == nil && (diffText != "" || statText != "") {
+			gitInput := domain.GitDiffInput{
+				DiffText: diffText,
+				StatText: statText,
+				FromRef:  session.Checkpoint,
+			}
+			// Offer git diff to all ingesters — each will accept or reject by type.
+			for i := range inputs {
+				if inputs[i] == nil {
+					inputs[i] = gitInput
+					break
+				}
+			}
+		}
 	}
 
-	// We'll provide inputs based on what's available.
-	// The actual input construction happens at the CLI layer
-	// which knows what ingesters are registered and in what order.
+	// Build shell history input.
+	shellInput := &domain.ShellHistoryInput{
+		SessionStart: session.StartedAt.Unix(),
+		SessionEnd:   0, // 0 means "now"
+		Shell:        "zsh",
+	}
+	// Assign to last slot (shell history is typically the last ingester).
+	for i := len(inputs) - 1; i >= 0; i-- {
+		if inputs[i] == nil {
+			inputs[i] = shellInput
+			break
+		}
+	}
+
 	return inputs
 }
 
@@ -323,12 +348,12 @@ func (r *RecapService) buildSummary(actions []domain.ActionRequest) RecapSummary
 					Path:   a.Target,
 					Action: a.ActionType,
 				}
-				if add, ok := a.Parameters["lines_added"]; ok {
+				if add, ok := a.Parameters["additions"]; ok {
 					if n, ok := add.(int); ok {
 						fc.LinesAdd = n
 					}
 				}
-				if del, ok := a.Parameters["lines_deleted"]; ok {
+				if del, ok := a.Parameters["deletions"]; ok {
 					if n, ok := del.(int); ok {
 						fc.LinesDel = n
 					}

@@ -74,6 +74,25 @@ func TestNoiseFilter_ExcludePatterns(t *testing.T) {
 	}
 }
 
+func TestNoiseFilter_DoubleStarSuffix(t *testing.T) {
+	f := NewNoiseFilter(FilterVerbose, []string{"**/*.log", "**/*.tmp"})
+
+	actions := []domain.ActionRequest{
+		{ActionType: domain.ActionWriteFile, Target: "logs/app.log"},
+		{ActionType: domain.ActionWriteFile, Target: "deep/nested/dir/debug.tmp"},
+		{ActionType: domain.ActionWriteFile, Target: "src/main.go"},
+		{ActionType: domain.ActionWriteFile, Target: "server.log"},
+	}
+
+	result := f.Filter(actions)
+	if len(result) != 1 {
+		t.Fatalf("expected 1 action after **/*.ext exclusion, got %d", len(result))
+	}
+	if result[0].Target != "src/main.go" {
+		t.Errorf("expected src/main.go, got %s", result[0].Target)
+	}
+}
+
 func TestDeduplicate(t *testing.T) {
 	r := &RecapService{}
 
@@ -102,7 +121,7 @@ func TestBuildSummary(t *testing.T) {
 
 	actions := []domain.ActionRequest{
 		{ActionType: domain.ActionWriteFile, Target: "new.go", Category: domain.CategoryMutation},
-		{ActionType: domain.ActionEditFile, Target: "existing.go", Category: domain.CategoryMutation, Parameters: map[string]any{"lines_added": 10, "lines_deleted": 3}},
+		{ActionType: domain.ActionEditFile, Target: "existing.go", Category: domain.CategoryMutation, Parameters: map[string]any{"additions": 10, "deletions": 3}},
 		{ActionType: domain.ActionInstallPkg, Target: "express@4.18.0", Category: domain.CategoryMutation, Parameters: map[string]any{"version": "4.18.0"}},
 		{ActionType: domain.ActionRunCommand, Target: "npm test", Category: domain.CategoryMutation},
 		{ActionType: domain.ActionReadFile, Target: "readme.md", Category: domain.CategoryObservation},

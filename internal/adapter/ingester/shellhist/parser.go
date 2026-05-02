@@ -65,15 +65,23 @@ func (p *Parser) ParseFrom(path string, start, end time.Time) ([]HistoryEntry, e
 
 // Ingest satisfies the Ingester interface, converting history entries to ActionRequests.
 func (p *Parser) Ingest(ctx context.Context, raw domain.RawInput) ([]domain.ActionRequest, error) {
-	input, ok := raw.(*domain.ShellHistoryInput)
-	if !ok {
+	var sessionStart, sessionEnd int64
+
+	switch input := raw.(type) {
+	case *domain.ShellHistoryInput:
+		sessionStart = input.SessionStart
+		sessionEnd = input.SessionEnd
+	case domain.ShellHistoryInput:
+		sessionStart = input.SessionStart
+		sessionEnd = input.SessionEnd
+	default:
 		return nil, domain.ErrInvalidInput
 	}
 
-	start := time.Unix(input.SessionStart, 0)
-	end := time.Unix(input.SessionEnd, 0)
-	if input.SessionEnd == 0 {
-		end = time.Now()
+	start := time.Unix(sessionStart, 0)
+	end := time.Now()
+	if sessionEnd != 0 {
+		end = time.Unix(sessionEnd, 0)
 	}
 
 	entries, err := p.ParseWindow(ctx, start, end)
