@@ -12,4 +12,8 @@ var (
 	ErrInvalidInput    = errors.New("invalid input")
 	ErrStoreLocked     = errors.New("store is locked by another process")
 	ErrStoreCorrupted  = errors.New("store data is corrupted")
+	ErrDaemonRunning   = errors.New("daemon is already running")
+	ErrDaemonNotRunning = errors.New("daemon is not running")
+	ErrHookTimeout     = errors.New("hook processing timed out")
+	ErrPIDStale        = errors.New("PID file is stale")
 )

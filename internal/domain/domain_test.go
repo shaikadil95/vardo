@@ -178,6 +178,164 @@ func TestHookResponse_JSON(t *testing.T) {
 	}
 }
 
+func TestHookResponse_ToClaudeCode_Allow(t *testing.T) {
+	resp := domain.HookResponse{Decision: domain.DecisionAllow}
+	cc := resp.ToClaudeCode(domain.HookPreToolUse)
+
+	data, err := json.Marshal(cc)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	cont, ok := parsed["continue"].(bool)
+	if !ok || !cont {
+		t.Errorf("expected continue=true, got %v", parsed["continue"])
+	}
+	if _, has := parsed["stopReason"]; has {
+		t.Error("allow response should not have stopReason")
+	}
+
+	hso, ok := parsed["hookSpecificOutput"].(map[string]any)
+	if !ok {
+		t.Fatal("missing hookSpecificOutput")
+	}
+	if hso["hookEventName"] != domain.HookPreToolUse {
+		t.Errorf("hookEventName = %v, want %s", hso["hookEventName"], domain.HookPreToolUse)
+	}
+	if hso["permissionDecision"] != "allow" {
+		t.Errorf("permissionDecision = %v, want allow", hso["permissionDecision"])
+	}
+}
+
+func TestHookResponse_ToClaudeCode_Deny(t *testing.T) {
+	resp := domain.HookResponse{
+		Decision:   domain.DecisionDeny,
+		Reason:     "blocked by policy",
+		Suggestion: "use a safer command",
+	}
+	cc := resp.ToClaudeCode(domain.HookPostToolUse)
+
+	data, err := json.Marshal(cc)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	cont, ok := parsed["continue"].(bool)
+	if !ok || cont {
+		t.Errorf("expected continue=false, got %v", parsed["continue"])
+	}
+	if parsed["stopReason"] != "blocked by policy" {
+		t.Errorf("stopReason = %v, want 'blocked by policy'", parsed["stopReason"])
+	}
+
+	hso := parsed["hookSpecificOutput"].(map[string]any)
+	if hso["permissionDecision"] != "deny" {
+		t.Errorf("permissionDecision = %v, want deny", hso["permissionDecision"])
+	}
+	if hso["permissionDecisionReason"] != "blocked by policy" {
+		t.Errorf("permissionDecisionReason = %v, want 'blocked by policy'", hso["permissionDecisionReason"])
+	}
+	if hso["additionalContext"] != "use a safer command" {
+		t.Errorf("additionalContext = %v, want 'use a safer command'", hso["additionalContext"])
+	}
+}
+
+func TestHookResponse_ToClaudeCode_WithUpdatedInput(t *testing.T) {
+	updated := map[string]any{"command": "ls -la", "safe": true}
+	resp := domain.HookResponse{
+		Decision:     domain.DecisionAllow,
+		UpdatedInput: updated,
+	}
+	cc := resp.ToClaudeCode(domain.HookPreToolUse)
+
+	hso := cc.HookSpecificOutput
+	if hso == nil {
+		t.Fatal("missing hookSpecificOutput")
+	}
+	if hso.UpdatedInput["command"] != "ls -la" {
+		t.Errorf("updatedInput.command = %v, want 'ls -la'", hso.UpdatedInput["command"])
+	}
+	if hso.UpdatedInput["safe"] != true {
+		t.Errorf("updatedInput.safe = %v, want true", hso.UpdatedInput["safe"])
+	}
+}
+
+func TestHookResponse_ToCopilotCLI_Allow(t *testing.T) {
+	resp := domain.HookResponse{Decision: domain.DecisionAllow}
+	cli := resp.ToCopilotCLI()
+
+	data, err := json.Marshal(cli)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	if parsed["permissionDecision"] != "allow" {
+		t.Errorf("permissionDecision = %v, want allow", parsed["permissionDecision"])
+	}
+	if _, has := parsed["permissionDecisionReason"]; has {
+		t.Error("allow response should not have permissionDecisionReason")
+	}
+	if _, has := parsed["modifiedArgs"]; has {
+		t.Error("allow response should not have modifiedArgs when empty")
+	}
+}
+
+func TestHookResponse_ToCopilotCLI_Deny(t *testing.T) {
+	resp := domain.HookResponse{
+		Decision: domain.DecisionDeny,
+		Reason:   "package not allowed",
+	}
+	cli := resp.ToCopilotCLI()
+
+	data, err := json.Marshal(cli)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+
+	var parsed map[string]any
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	if parsed["permissionDecision"] != "deny" {
+		t.Errorf("permissionDecision = %v, want deny", parsed["permissionDecision"])
+	}
+	if parsed["permissionDecisionReason"] != "package not allowed" {
+		t.Errorf("permissionDecisionReason = %v, want 'package not allowed'", parsed["permissionDecisionReason"])
+	}
+}
+
+func TestHookResponse_ToCopilotCLI_WithModifiedArgs(t *testing.T) {
+	updated := map[string]any{"path": "/safe/dir", "recursive": false}
+	resp := domain.HookResponse{
+		Decision:     domain.DecisionAllow,
+		UpdatedInput: updated,
+	}
+	cli := resp.ToCopilotCLI()
+
+	if cli.ModifiedArgs["path"] != "/safe/dir" {
+		t.Errorf("modifiedArgs.path = %v, want '/safe/dir'", cli.ModifiedArgs["path"])
+	}
+	if cli.ModifiedArgs["recursive"] != false {
+		t.Errorf("modifiedArgs.recursive = %v, want false", cli.ModifiedArgs["recursive"])
+	}
+}
+
 func TestRawInput_Kinds(t *testing.T) {
 	// Verify all RawInput implementations satisfy the interface
 	var inputs []domain.RawInput
