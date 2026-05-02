@@ -1,0 +1,40 @@
+package port
+
+import (
+	"context"
+	"time"
+
+	"github.com/vardotech/sentinel/internal/domain"
+)
+
+// SessionStore manages persistent storage of sessions and their actions.
+// Implementations must be safe for concurrent read access.
+// Write operations may be serialized (e.g., bbolt).
+type SessionStore interface {
+	// CreateSession persists a new session. Returns error if ID already exists.
+	CreateSession(ctx context.Context, session domain.Session) error
+
+	// GetSession retrieves a session by ID. Returns domain.ErrSessionNotFound if not found.
+	GetSession(ctx context.Context, id string) (domain.Session, error)
+
+	// EndSession marks a session as ended and updates its stats.
+	// Returns domain.ErrSessionNotFound if not found, domain.ErrSessionClosed if already ended.
+	EndSession(ctx context.Context, id string) error
+
+	// ListSessions returns sessions matching the filter, ordered by start time descending.
+	ListSessions(ctx context.Context, filter domain.SessionFilter) ([]domain.Session, error)
+
+	// DeleteSession removes a session and all its associated actions.
+	DeleteSession(ctx context.Context, id string) error
+
+	// RecordAction appends an action to a session's action log.
+	// The action's ID (ULID) determines ordering within the session.
+	RecordAction(ctx context.Context, sessionID string, action domain.ActionRequest) error
+
+	// GetActions retrieves all actions for a session, ordered by ULID (time).
+	GetActions(ctx context.Context, sessionID string) ([]domain.ActionRequest, error)
+
+	// PruneBefore deletes all sessions (and their actions) that ended before the given time.
+	// Returns the number of sessions deleted.
+	PruneBefore(ctx context.Context, before time.Time) (int, error)
+}

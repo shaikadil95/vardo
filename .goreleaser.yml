@@ -1,0 +1,49 @@
+project_name: sentinel
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - main: ./cmd/sentinel
+    binary: sentinel
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/vardotech/sentinel/internal/infra/cli.version={{.Version}}
+      - -X github.com/vardotech/sentinel/internal/infra/cli.commit={{.Commit}}
+      - -X github.com/vardotech/sentinel/internal/infra/cli.date={{.Date}}
+
+archives:
+  - format: tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+
+brews:
+  - repository:
+      owner: vardotech
+      name: homebrew-tap
+    homepage: "https://sentinelos.dev"
+    description: "AI agent action recorder and safety checker"
+    license: "MIT"
+    install: |
+      bin.install "sentinel"
+    test: |
+      system "#{bin}/sentinel", "version"
