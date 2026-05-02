@@ -19,9 +19,12 @@ func newServeCmd(cfg *config.Config, serverFactory func() *server.Server) *cobra
 		Long: `Start the HTTP daemon that receives hook events from AI agents and serves the REST API.
 
 The daemon holds an exclusive lock on the bbolt database. While the daemon is running,
-other sentinel CLI commands (history, recap, export) cannot access the database directly.
-Use the REST API (localhost:7437/api/v1/*) to query sessions while the daemon is active.`,
+other sentinel CLI commands (history, recap, export) will transparently delegate to the
+daemon's REST API.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if serverFactory == nil {
+				return fmt.Errorf("cannot start daemon: another instance is already running (store locked)")
+			}
 			pidPath := cfg.PIDPath()
 			if err := server.CheckRunning(pidPath); err != nil {
 				return fmt.Errorf("daemon check: %w", err)

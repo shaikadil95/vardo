@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -67,35 +68,56 @@ actions to the SentinelOS daemon. Currently supports Claude Code and Copilot CLI
 }
 
 // buildClaudeHooks returns the hooks map for Claude Code settings.json.
+// Claude Code requires matcher groups: [{"matcher": "...", "hooks": [...]}]
 func buildClaudeHooks(port int) map[string]any {
 	base := fmt.Sprintf("http://localhost:%d", port)
 	return map[string]any{
 		"PreToolUse": []any{
 			map[string]any{
-				"type":    "http",
-				"url":     base + "/hooks/pre-tool-use",
-				"timeout": 5000,
+				"matcher": "",
+				"hooks": []any{
+					map[string]any{
+						"type":    "http",
+						"url":     base + "/hooks/pre-tool-use",
+						"timeout": 5000,
+					},
+				},
 			},
 		},
 		"PostToolUse": []any{
 			map[string]any{
-				"type":    "http",
-				"url":     base + "/hooks/post-tool-use",
-				"timeout": 5000,
+				"matcher": "",
+				"hooks": []any{
+					map[string]any{
+						"type":    "http",
+						"url":     base + "/hooks/post-tool-use",
+						"timeout": 5000,
+					},
+				},
 			},
 		},
 		"SessionStart": []any{
 			map[string]any{
-				"type":    "command",
-				"command": fmt.Sprintf(`curl -s -X POST %s/hooks/session-start -H 'Content-Type: application/json' -d '{"session_id": "$SESSION_ID"}'`, base),
-				"timeout": 3000,
+				"matcher": "",
+				"hooks": []any{
+					map[string]any{
+						"type":    "command",
+						"command": fmt.Sprintf(`curl -sf -X POST %s/hooks/session-start -H 'Content-Type: application/json' -d @- < /dev/stdin`, base),
+						"timeout": 3000,
+					},
+				},
 			},
 		},
 		"SessionEnd": []any{
 			map[string]any{
-				"type":    "command",
-				"command": fmt.Sprintf(`curl -s -X POST %s/hooks/session-end -H 'Content-Type: application/json' -d '{"session_id": "$SESSION_ID"}'`, base),
-				"timeout": 3000,
+				"matcher": "",
+				"hooks": []any{
+					map[string]any{
+						"type":    "command",
+						"command": fmt.Sprintf(`curl -sf -X POST %s/hooks/session-end -H 'Content-Type: application/json' -d @- < /dev/stdin`, base),
+						"timeout": 3000,
+					},
+				},
 			},
 		},
 	}
@@ -132,8 +154,11 @@ func writeClaudeSettings(settingsPath string, port int) (status string, err erro
 
 	data["hooks"] = buildClaudeHooks(port)
 
-	out, err := json.MarshalIndent(data, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(data); err != nil {
 		return "", fmt.Errorf("marshalling settings: %w", err)
 	}
 
@@ -142,7 +167,7 @@ func writeClaudeSettings(settingsPath string, port int) (status string, err erro
 		return "", fmt.Errorf("creating directory %s: %w", dir, err)
 	}
 
-	if err := os.WriteFile(settingsPath, append(out, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(settingsPath, buf.Bytes(), 0o644); err != nil {
 		return "", fmt.Errorf("writing %s: %w", settingsPath, err)
 	}
 

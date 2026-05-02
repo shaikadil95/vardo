@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -15,7 +16,9 @@ import (
 	"github.com/vardotech/sentinel/internal/adapter/normalizer/risk"
 	"github.com/vardotech/sentinel/internal/adapter/policy/noop"
 	"github.com/vardotech/sentinel/internal/adapter/store/bbolt"
+	"github.com/vardotech/sentinel/internal/adapter/store/httpstore"
 	"github.com/vardotech/sentinel/internal/app"
+	"github.com/vardotech/sentinel/internal/domain"
 	"github.com/vardotech/sentinel/internal/infra/cli"
 	"github.com/vardotech/sentinel/internal/infra/config"
 	"github.com/vardotech/sentinel/internal/infra/server"
@@ -35,16 +38,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Open bbolt store (timeout is built into bbolt.New).
-	store, err := bbolt.New(cfg.DatabasePath())
+	// Open bbolt store. If locked (daemon is running), fall back to HTTP store.
+	var store port.SessionStore
+	var storeCloser func() error
+
+	boltStore, err := bbolt.New(cfg.DatabasePath())
 	if err != nil {
-		_, _ = fmt.Fprintf(os.Stderr, "error: cannot open store: %v\n", err)
-		_, _ = fmt.Fprintf(os.Stderr, "hint: the sentinel daemon may be holding the database lock.\n")
-		_, _ = fmt.Fprintf(os.Stderr, "      Use the REST API while the daemon is running:\n")
-		_, _ = fmt.Fprintf(os.Stderr, "        curl http://localhost:%d/api/v1/sessions\n", cfg.Hooks.Port)
-		os.Exit(1)
+		if !errors.Is(err, domain.ErrStoreLocked) {
+			_, _ = fmt.Fprintf(os.Stderr, "error: cannot open store: %v\n", err)
+			os.Exit(1)
+		}
+		// Daemon holds the lock — use HTTP-backed store for read operations.
+		baseURL := fmt.Sprintf("http://localhost:%d", cfg.Hooks.Port)
+		store = httpstore.New(baseURL)
+		storeCloser = func() error { return nil }
+		_, _ = fmt.Fprintf(os.Stderr, "note: using daemon API (store locked by sentinel serve)\n")
+	} else {
+		store = boltStore
+		storeCloser = boltStore.Close
 	}
-	defer func() { _ = store.Close() }()
+	defer func() { _ = storeCloser() }()
 
 	// Core services.
 	sessionSvc := app.NewSessionService(store)
@@ -71,18 +84,21 @@ func main() {
 	// Commit message generator.
 	commitGen := commitAdapter.New()
 
-	// Hook pipeline: normalizer → risk classifier → policy → recorder.
-	hookNorm := hookIngester.New()
-	policy := noop.New()
-	hookSvc := app.NewHookService(store, normalizer, policy, hookNorm)
+	// Server factory (only functional when we have direct store access).
+	var serverFactory func() *server.Server
+	if boltStore != nil {
+		// Hook pipeline: normalizer → risk classifier → policy → recorder.
+		hookNorm := hookIngester.New()
+		policy := noop.New()
+		hookSvc := app.NewHookService(store, normalizer, policy, hookNorm)
 
-	// Server factory (creates a new server instance for the daemon).
-	serverFactory := func() *server.Server {
-		return server.New(server.Config{
-			Port:    cfg.Hooks.Port,
-			Mode:    cfg.Hooks.Mode,
-			Version: "dev",
-		}, hookSvc, store)
+		serverFactory = func() *server.Server {
+			return server.New(server.Config{
+				Port:    cfg.Hooks.Port,
+				Mode:    cfg.Hooks.Mode,
+				Version: "dev",
+			}, hookSvc, boltStore)
+		}
 	}
 
 	deps := &cli.Dependencies{

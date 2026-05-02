@@ -81,16 +81,16 @@ Detected agents:
 {
   "hooks": {
     "PreToolUse": [
-      { "type": "http", "url": "http://localhost:7437/hooks/pre-tool-use", "timeout": 5000 }
+      { "matcher": "", "hooks": [{ "type": "http", "url": "http://localhost:7437/hooks/pre-tool-use", "timeout": 5000 }] }
     ],
     "PostToolUse": [
-      { "type": "http", "url": "http://localhost:7437/hooks/post-tool-use", "timeout": 5000 }
+      { "matcher": "", "hooks": [{ "type": "http", "url": "http://localhost:7437/hooks/post-tool-use", "timeout": 5000 }] }
     ],
     "SessionStart": [
-      { "type": "command", "command": "curl -s -X POST http://localhost:7437/hooks/session-start ...", "timeout": 3000 }
+      { "matcher": "", "hooks": [{ "type": "command", "command": "curl -s -X POST http://localhost:7437/hooks/session-start -H 'Content-Type: application/json' -d '{\"session_id\": \"$CLAUDE_SESSION_ID\"}'", "timeout": 3000 }] }
     ],
     "SessionEnd": [
-      { "type": "command", "command": "curl -s -X POST http://localhost:7437/hooks/session-end ...", "timeout": 3000 }
+      { "matcher": "", "hooks": [{ "type": "command", "command": "curl -s -X POST http://localhost:7437/hooks/session-end -H 'Content-Type: application/json' -d '{\"session_id\": \"$CLAUDE_SESSION_ID\"}'", "timeout": 3000 }] }
     ]
   }
 }
