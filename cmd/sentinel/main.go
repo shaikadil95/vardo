@@ -39,7 +39,9 @@ func main() {
 	store, err := bbolt.New(cfg.DatabasePath())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: cannot open store: %v\n", err)
-		fmt.Fprintf(os.Stderr, "hint: another sentinel process may be running (daemon holds lock)\n")
+		fmt.Fprintf(os.Stderr, "hint: the sentinel daemon may be holding the database lock.\n")
+		fmt.Fprintf(os.Stderr, "      Use the REST API while the daemon is running:\n")
+		fmt.Fprintf(os.Stderr, "        curl http://localhost:%d/api/v1/sessions\n", cfg.Hooks.Port)
 		os.Exit(1)
 	}
 	defer store.Close()

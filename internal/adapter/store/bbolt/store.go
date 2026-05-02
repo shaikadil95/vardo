@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/vardotech/sentinel/internal/domain"
@@ -152,8 +153,8 @@ func (s *Store) ListSessions(_ context.Context, filter domain.SessionFilter) ([]
 		b := tx.Bucket(bucketSessions)
 		c := b.Cursor()
 
-		// Iterate in reverse order (newest first) since ULIDs are time-sorted
-		for k, v := c.Last(); k != nil; k, v = c.Prev() {
+		// Collect all matching sessions (can't rely on key order for non-ULID keys).
+		for k, v := c.First(); k != nil; k, v = c.Next() {
 			var session domain.Session
 			buf := make([]byte, len(v))
 			copy(buf, v)
@@ -166,13 +167,19 @@ func (s *Store) ListSessions(_ context.Context, filter domain.SessionFilter) ([]
 			}
 
 			sessions = append(sessions, session)
-
-			if filter.Limit > 0 && len(sessions) >= filter.Limit {
-				break
-			}
 		}
 		return nil
 	})
+
+	// Sort by StartedAt descending (newest first) — resilient to non-ULID keys.
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].StartedAt.After(sessions[j].StartedAt)
+	})
+
+	// Apply limit after sorting.
+	if filter.Limit > 0 && len(sessions) > filter.Limit {
+		sessions = sessions[:filter.Limit]
+	}
 
 	return sessions, err
 }

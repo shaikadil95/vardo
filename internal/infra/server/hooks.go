@@ -34,6 +34,13 @@ func (s *Server) handlePreToolUse(w http.ResponseWriter, r *http.Request) {
 		resp = domain.HookResponse{Decision: domain.DecisionAllow, Reason: "handler error: " + err.Error()}
 	}
 
+	// Broadcast decision to SSE subscribers.
+	s.broadcastEvent("hook.decision", map[string]any{
+		"hook":     "pre_tool_use",
+		"tool":     event.ToolName,
+		"decision": resp.Decision,
+	})
+
 	s.writeAgentResponse(w, agentType, resp, event.HookType)
 }
 
@@ -55,6 +62,13 @@ func (s *Server) handlePostToolUse(w http.ResponseWriter, r *http.Request) {
 	if err := s.handler.HandlePostToolUse(r.Context(), event); err != nil {
 		log.Printf("[HOOK] post-tool-use: handler error: %v", err)
 	}
+
+	// Broadcast recorded action to SSE subscribers.
+	s.broadcastEvent("action.recorded", map[string]any{
+		"session_id": event.SessionID,
+		"tool":       event.ToolName,
+		"agent":      agentType,
+	})
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "recorded"})
 }
@@ -78,6 +92,11 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[HOOK] session-start: handler error: %v", err)
 	}
 
+	s.broadcastEvent("session.started", map[string]any{
+		"session_id": event.SessionID,
+		"agent":      agentType,
+	})
+
 	writeJSON(w, http.StatusOK, map[string]string{"status": "recorded"})
 }
 
@@ -100,7 +119,24 @@ func (s *Server) handleSessionEnd(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[HOOK] session-end: handler error: %v", err)
 	}
 
+	s.broadcastEvent("session.ended", map[string]any{
+		"session_id": event.SessionID,
+		"agent":      agentType,
+	})
+
 	writeJSON(w, http.StatusOK, map[string]string{"status": "recorded"})
+}
+
+// broadcastEvent sends a typed event to all SSE subscribers (non-blocking).
+func (s *Server) broadcastEvent(eventType string, payload map[string]any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	s.EventBroker.Broadcast(SSEEvent{
+		Type: eventType,
+		Data: data,
+	})
 }
 
 // decodeHookEvent reads the JSON body and auto-detects the agent type.

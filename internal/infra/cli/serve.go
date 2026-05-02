@@ -16,7 +16,11 @@ func newServeCmd(cfg *config.Config, serverFactory func() *server.Server) *cobra
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Start the SentinelOS daemon",
-		Long:  "Start the HTTP daemon that receives hook events from AI agents and serves the REST API.",
+		Long: `Start the HTTP daemon that receives hook events from AI agents and serves the REST API.
+
+The daemon holds an exclusive lock on the bbolt database. While the daemon is running,
+other sentinel CLI commands (history, recap, export) cannot access the database directly.
+Use the REST API (localhost:7437/api/v1/*) to query sessions while the daemon is active.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pidPath := cfg.PIDPath()
 			if err := server.CheckRunning(pidPath); err != nil {

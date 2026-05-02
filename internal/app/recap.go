@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -100,24 +102,31 @@ func (r *RecapService) Recap(ctx context.Context, sessionID string) (*RecapResul
 
 	var ingestErrors []IngestError
 
-	// Build raw inputs from session context and run each ingester.
+	// Build available inputs from session context.
 	inputs := r.buildInputs(session)
+
+	// Offer each input to every ingester. Each ingester accepts the input
+	// type it handles (via type assertion) and rejects others with an error.
+	// This eliminates positional coupling between ingesters and inputs.
 	for i, ingester := range r.ingesters {
-		if i >= len(inputs) || inputs[i] == nil {
-			continue
+		for _, input := range inputs {
+			actions, err := ingester.Ingest(ctx, input)
+			if err != nil {
+				// Type mismatch errors are expected and silently skipped.
+				// Only track errors where the input type matched but processing failed.
+				if !isTypeMismatch(err) {
+					ingestErrors = append(ingestErrors, IngestError{
+						Ingester: fmt.Sprintf("ingester-%d", i),
+						Err:      err,
+					})
+				}
+				continue
+			}
+			for j := range actions {
+				actions[j].SessionID = sessionID
+			}
+			allActions = append(allActions, actions...)
 		}
-		actions, err := ingester.Ingest(ctx, inputs[i])
-		if err != nil {
-			ingestErrors = append(ingestErrors, IngestError{
-				Ingester: fmt.Sprintf("ingester-%d", i),
-				Err:      err,
-			})
-			continue
-		}
-		for j := range actions {
-			actions[j].SessionID = sessionID
-		}
-		allActions = append(allActions, actions...)
 	}
 
 	// Normalize all actions.
@@ -155,45 +164,69 @@ func (r *RecapService) Recap(ctx context.Context, sessionID string) (*RecapResul
 }
 
 // buildInputs creates RawInput values by probing what data is available.
-// Inputs are matched to ingesters by position. Each ingester will safely
-// reject inputs that don't match its expected type (returning nil results).
+// Returns all discovered inputs; the calling loop offers each to every ingester.
 func (r *RecapService) buildInputs(session domain.Session) []domain.RawInput {
-	inputs := make([]domain.RawInput, len(r.ingesters))
+	var inputs []domain.RawInput
 
-	// Build a git diff input if we have a project root.
+	// Git diff input.
 	if session.Project != "" {
 		diffText, statText, err := GetGitDiff(session.Project, session.Checkpoint)
 		if err == nil && (diffText != "" || statText != "") {
-			gitInput := domain.GitDiffInput{
+			inputs = append(inputs, domain.GitDiffInput{
 				DiffText: diffText,
 				StatText: statText,
 				FromRef:  session.Checkpoint,
-			}
-			// Offer git diff to all ingesters — each will accept or reject by type.
-			for i := range inputs {
-				if inputs[i] == nil {
-					inputs[i] = gitInput
-					break
-				}
-			}
+			})
 		}
 	}
 
-	// Build shell history input.
-	shellInput := &domain.ShellHistoryInput{
+	// Lockfile input — scan project for known lockfiles.
+	if session.Project != "" {
+		if input := r.discoverLockfile(session.Project); input != nil {
+			inputs = append(inputs, *input)
+		}
+	}
+
+	// Shell history input.
+	inputs = append(inputs, &domain.ShellHistoryInput{
 		SessionStart: session.StartedAt.Unix(),
 		SessionEnd:   0, // 0 means "now"
 		Shell:        "zsh",
-	}
-	// Assign to last slot (shell history is typically the last ingester).
-	for i := len(inputs) - 1; i >= 0; i-- {
-		if inputs[i] == nil {
-			inputs[i] = shellInput
-			break
-		}
-	}
+	})
 
 	return inputs
+}
+
+// discoverLockfile scans the project root for lockfiles and returns a LockfileInput.
+func (r *RecapService) discoverLockfile(projectRoot string) *domain.LockfileInput {
+	lockfiles := []struct {
+		path   string
+		format string
+	}{
+		{"package-lock.json", "npm"},
+		{"yarn.lock", "yarn"},
+	}
+
+	for _, lf := range lockfiles {
+		fullPath := filepath.Join(projectRoot, lf.path)
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			continue
+		}
+		return &domain.LockfileInput{
+			Format:       lf.format,
+			AfterContent: data,
+			FilePath:     fullPath,
+		}
+	}
+	return nil
+}
+
+// isTypeMismatch returns true if the error indicates an ingester received
+// an input type it doesn't handle (expected behavior, not a real failure).
+func isTypeMismatch(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "expected") && strings.Contains(msg, "got")
 }
 
 // RecapFromInputs performs a recap with explicit raw inputs for each ingester.
