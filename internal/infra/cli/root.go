@@ -5,6 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/vardotech/sentinel/internal/app"
+	"github.com/vardotech/sentinel/internal/infra/config"
+	"github.com/vardotech/sentinel/internal/infra/server"
 )
 
 var (
@@ -49,6 +51,11 @@ then presents structured session summaries and exports.`,
 		rootCmd.AddCommand(newRecapCmd(deps.SessionService, deps.RecapService))
 	}
 
+	// Add serve command if config and server factory are available.
+	if deps != nil && deps.Config != nil && deps.ServerFactory != nil {
+		rootCmd.AddCommand(newServeCmd(deps.Config, deps.ServerFactory))
+	}
+
 	return rootCmd
 }
 
@@ -56,6 +63,8 @@ then presents structured session summaries and exports.`,
 type Dependencies struct {
 	SessionService *app.SessionService
 	RecapService   *app.RecapService
+	Config         *config.Config
+	ServerFactory  func() *server.Server
 }
 
 // ExecuteWith runs the CLI with provided dependencies.
@@ -63,4 +72,3 @@ func ExecuteWith(deps *Dependencies) error {
 	cmd := NewRootCmd(deps)
 	return cmd.Execute()
 }
-
