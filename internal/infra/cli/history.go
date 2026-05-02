@@ -53,18 +53,18 @@ func renderHistoryTable(sessions []domain.Session) string {
 	b.WriteString("\n\n")
 
 	// Column headers
-	header := fmt.Sprintf("  %-26s %-8s %-10s %-8s %s",
+	header := fmt.Sprintf("  %-36s %-8s %-10s %-8s %s",
 		"ID", "Agent", "Duration", "Actions", "Status")
 	b.WriteString(ui.StyleSubheader.Render(header))
 	b.WriteString("\n")
 
-	separator := fmt.Sprintf("  %-26s %-8s %-10s %-8s %s",
-		"──────────────────────────", "────────", "──────────", "────────", "──────────")
+	separator := fmt.Sprintf("  %-36s %-8s %-10s %-8s %s",
+		"────────────────────────────────────", "────────", "──────────", "────────", "──────────")
 	b.WriteString(ui.StyleMuted.Render(separator))
 	b.WriteString("\n")
 
 	for _, s := range sessions {
-		id := truncateID(s.ID, 26)
+		id := truncateID(s.ID, 36)
 		agent := truncateField(s.Agent, 8)
 		dur := formatDuration(s.Duration())
 		actions := fmt.Sprintf("%d", s.Stats.TotalActions)
@@ -111,7 +111,7 @@ func truncateID(id string, max int) string {
 	if len(id) <= max {
 		return id
 	}
-	return id[:max]
+	return id[:max-1] + "…"
 }
 
 func truncateField(s string, max int) string {

@@ -78,7 +78,7 @@ type actionStats struct {
 	filesDeleted  int
 	pkgInstalled  []string // "name@version" entries
 	pkgRemoved    []string
-	commands      []string
+	commands []string // used for type inference (hasTests) only
 	dirCounts     map[string]int // directory → file count
 	isDocOnly     bool
 	isConfigOnly  bool
@@ -363,9 +363,6 @@ func generateBody(s actionStats) string {
 		lines = append(lines, fmt.Sprintf("- Packages: %s", strings.Join(parts, ", ")))
 	}
 
-	if len(s.commands) > 0 {
-		lines = append(lines, fmt.Sprintf("- Commands: %s", strings.Join(s.commands, ", ")))
-	}
 
 	return strings.Join(lines, "\n")
 }

@@ -171,8 +171,9 @@ func TestGenerate_BodyContainsCounts(t *testing.T) {
 	if !strings.Contains(msg.Body, "+express@4.18.2") {
 		t.Errorf("body should mention packages: %s", msg.Body)
 	}
-	if !strings.Contains(msg.Body, "npm test") {
-		t.Errorf("body should mention commands: %s", msg.Body)
+	// Commands are excluded from the body — they inform type inference only.
+	if strings.Contains(msg.Body, "npm test") {
+		t.Errorf("body should not contain commands: %s", msg.Body)
 	}
 }
 
