@@ -1,0 +1,112 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/vardotech/sentinel/internal/domain"
+)
+
+// handleListSessions returns sessions matching optional query filters.
+func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
+	filter := domain.SessionFilter{
+		Agent:   r.URL.Query().Get("agent"),
+		Project: r.URL.Query().Get("project"),
+	}
+	if l := r.URL.Query().Get("limit"); l != "" {
+		limit, _ := strconv.Atoi(l)
+		filter.Limit = limit
+	}
+	if filter.Limit == 0 {
+		filter.Limit = 20
+	}
+
+	sessions, err := s.store.ListSessions(r.Context(), filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	writeSuccess(w, sessions)
+}
+
+// handleGetActiveSession returns the currently active session.
+func (s *Server) handleGetActiveSession(w http.ResponseWriter, r *http.Request) {
+	activeID, err := s.store.GetActiveSession(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	if activeID == "" {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "no active session")
+		return
+	}
+
+	session, err := s.store.GetSession(r.Context(), activeID)
+	if err != nil {
+		if errors.Is(err, domain.ErrSessionNotFound) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "active session not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	writeSuccess(w, session)
+}
+
+// handleGetSession returns a single session by ID.
+func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	session, err := s.store.GetSession(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, domain.ErrSessionNotFound) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "session not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	writeSuccess(w, session)
+}
+
+// handleGetActions returns all actions for a session.
+func (s *Server) handleGetActions(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	actions, err := s.store.GetActions(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, domain.ErrSessionNotFound) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "session not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	writeSuccess(w, actions)
+}
+
+// handleEndSession marks a session as ended and returns the updated session.
+func (s *Server) handleEndSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+
+	if err := s.store.EndSession(r.Context(), id); err != nil {
+		if errors.Is(err, domain.ErrSessionNotFound) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "session not found")
+			return
+		}
+		if errors.Is(err, domain.ErrSessionClosed) {
+			writeError(w, http.StatusConflict, "ALREADY_ENDED", "session is already closed")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+
+	session, err := s.store.GetSession(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	writeSuccess(w, session)
+}
