@@ -1,0 +1,69 @@
+title: SentinelOS
+description: AI agent action recorder and safety checker — makes every AI agent session visible, safe, and reproducible.
+url: "https://shaikadil95.github.io"
+baseurl: "/vardo"
+
+remote_theme: just-the-docs/just-the-docs@v0.10.1
+
+color_scheme: dark
+
+logo: ""
+
+# Navigation order
+nav_order_default: alphabetical
+
+# Search
+search_enabled: true
+search:
+  heading_level: 2
+  previews: 3
+  preview_words_before: 5
+  preview_words_after: 10
+  tokenizer_separator: /[\s/]+/
+  rel_url: true
+  button: false
+
+# Aux nav links (top-right of header)
+aux_links:
+  "GitHub":
+    - "https://github.com/shaikadil95/vardo"
+
+aux_links_new_tab: true
+
+# Footer
+footer_content: "Copyright &copy; 2026 Vardö Technologies. Distributed under the <a href=\"https://github.com/shaikadil95/vardo/blob/main/LICENSE\">MIT License.</a>"
+
+# Exclude internal docs from Jekyll processing
+exclude:
+  - "SentinelOS-v5-Redesign.md"
+  - "IMPLEMENTATION.md"
+  - "multi-persona-analysis.md"
+  - "*.docx"
+  - "Gemfile"
+  - "Gemfile.lock"
+
+# Callout support
+callouts_level: quiet
+callouts:
+  highlight:
+    color: yellow
+  important:
+    title: Important
+    color: blue
+  new:
+    title: New
+    color: green
+  note:
+    title: Note
+    color: purple
+  warning:
+    title: Warning
+    color: red
+
+# Enable mermaid
+mermaid:
+  version: "10.9.0"
+
+plugins:
+  - jekyll-seo-tag
+  - jekyll-sitemap
