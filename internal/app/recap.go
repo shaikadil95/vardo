@@ -1,0 +1,394 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/vardotech/sentinel/internal/domain"
+	"github.com/vardotech/sentinel/internal/port"
+)
+
+// RecapService orchestrates all ingesters, merges results, deduplicates,
+// and produces a unified timeline of actions for a session.
+type RecapService struct {
+	store      port.SessionStore
+	ingesters  []port.Ingester
+	normalizer port.Normalizer
+	filter     *NoiseFilter
+}
+
+// NewRecapService creates a RecapService.
+func NewRecapService(store port.SessionStore, normalizer port.Normalizer, ingesters []port.Ingester, filter *NoiseFilter) *RecapService {
+	return &RecapService{
+		store:      store,
+		ingesters:  ingesters,
+		normalizer: normalizer,
+		filter:     filter,
+	}
+}
+
+// RecapResult holds the output of a recap operation.
+type RecapResult struct {
+	Session       domain.Session
+	Actions       []domain.ActionRequest
+	Summary       RecapSummary
+	Duration      time.Duration
+	IngestErrors  []IngestError
+}
+
+// RecapSummary provides high-level stats.
+type RecapSummary struct {
+	TotalActions  int
+	Mutations     int
+	Observations  int
+	PackagesAdded []PackageInfo
+	GhostInstalls []PackageInfo
+	FilesModified []FileChange
+	FilesCreated  []FileChange
+	FilesDeleted  []FileChange
+	CommandsRun   []CommandInfo
+}
+
+// PackageInfo describes an installed package.
+type PackageInfo struct {
+	Name    string
+	Version string
+	Source  domain.Source
+}
+
+// FileChange describes a modified file.
+type FileChange struct {
+	Path      string
+	LinesAdd  int
+	LinesDel  int
+	Action    domain.ActionType
+}
+
+// CommandInfo describes a shell command.
+type CommandInfo struct {
+	Command  string
+	Duration int
+	Type     domain.ActionType
+}
+
+// IngestError records a non-fatal ingest failure.
+type IngestError struct {
+	Ingester string
+	Err      error
+}
+
+// Recap generates a full session recap by running all ingesters and merging results.
+func (r *RecapService) Recap(ctx context.Context, sessionID string) (*RecapResult, error) {
+	session, err := r.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("getting session: %w", err)
+	}
+
+	// Load actions already stored (from hooks/daemon).
+	storedActions, err := r.store.GetActions(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("getting stored actions: %w", err)
+	}
+
+	// Collect actions from all ingesters.
+	var allActions []domain.ActionRequest
+	allActions = append(allActions, storedActions...)
+
+	var ingestErrors []IngestError
+
+	// Build raw inputs for ingesters.
+	inputs := r.buildInputs(session)
+	for i, ingester := range r.ingesters {
+		if i >= len(inputs) {
+			break
+		}
+		if inputs[i] == nil {
+			continue
+		}
+		actions, err := ingester.Ingest(ctx, inputs[i])
+		if err != nil {
+			ingestErrors = append(ingestErrors, IngestError{
+				Ingester: fmt.Sprintf("ingester-%d", i),
+				Err:      err,
+			})
+			continue
+		}
+		// Set session ID on all ingested actions.
+		for j := range actions {
+			actions[j].SessionID = sessionID
+		}
+		allActions = append(allActions, actions...)
+	}
+
+	// Normalize all actions.
+	for i := range allActions {
+		if r.normalizer != nil {
+			_ = r.normalizer.Normalize(ctx, &allActions[i])
+		}
+	}
+
+	// Deduplicate.
+	allActions = r.deduplicate(allActions)
+
+	// Sort by timestamp.
+	sort.Slice(allActions, func(i, j int) bool {
+		return allActions[i].Timestamp.Before(allActions[j].Timestamp)
+	})
+
+	// Apply noise filter.
+	if r.filter != nil {
+		allActions = r.filter.Filter(allActions)
+	}
+
+	// Build summary.
+	summary := r.buildSummary(allActions)
+
+	duration := session.Duration()
+
+	return &RecapResult{
+		Session:      session,
+		Actions:      allActions,
+		Summary:      summary,
+		Duration:     duration,
+		IngestErrors: ingestErrors,
+	}, nil
+}
+
+// buildInputs creates RawInput values for registered ingesters.
+func (r *RecapService) buildInputs(session domain.Session) []domain.RawInput {
+	var inputs []domain.RawInput
+	for range r.ingesters {
+		inputs = append(inputs, nil) // placeholder
+	}
+
+	// We'll provide inputs based on what's available.
+	// The actual input construction happens at the CLI layer
+	// which knows what ingesters are registered and in what order.
+	return inputs
+}
+
+// RecapFromInputs performs a recap with explicit raw inputs for each ingester.
+func (r *RecapService) RecapFromInputs(ctx context.Context, sessionID string, inputs []domain.RawInput) (*RecapResult, error) {
+	session, err := r.store.GetSession(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("getting session: %w", err)
+	}
+
+	storedActions, err := r.store.GetActions(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("getting stored actions: %w", err)
+	}
+
+	var allActions []domain.ActionRequest
+	allActions = append(allActions, storedActions...)
+
+	var ingestErrors []IngestError
+
+	for i, ingester := range r.ingesters {
+		if i >= len(inputs) || inputs[i] == nil {
+			continue
+		}
+		actions, err := ingester.Ingest(ctx, inputs[i])
+		if err != nil {
+			ingestErrors = append(ingestErrors, IngestError{
+				Ingester: fmt.Sprintf("ingester-%d", i),
+				Err:      err,
+			})
+			continue
+		}
+		for j := range actions {
+			actions[j].SessionID = sessionID
+		}
+		allActions = append(allActions, actions...)
+	}
+
+	// Normalize.
+	for i := range allActions {
+		if r.normalizer != nil {
+			_ = r.normalizer.Normalize(ctx, &allActions[i])
+		}
+	}
+
+	// Deduplicate and sort.
+	allActions = r.deduplicate(allActions)
+	sort.Slice(allActions, func(i, j int) bool {
+		return allActions[i].Timestamp.Before(allActions[j].Timestamp)
+	})
+
+	// Noise filter.
+	if r.filter != nil {
+		allActions = r.filter.Filter(allActions)
+	}
+
+	summary := r.buildSummary(allActions)
+
+	return &RecapResult{
+		Session:      session,
+		Actions:      allActions,
+		Summary:      summary,
+		Duration:     session.Duration(),
+		IngestErrors: ingestErrors,
+	}, nil
+}
+
+// deduplicate removes duplicate actions based on target + timestamp proximity.
+// If two actions have the same target and are within 5 seconds of each other,
+// keep the one from the more authoritative source (hook > git_diff > shell_history).
+func (r *RecapService) deduplicate(actions []domain.ActionRequest) []domain.ActionRequest {
+	if len(actions) <= 1 {
+		return actions
+	}
+
+	// Sort by target + timestamp for grouping.
+	sort.Slice(actions, func(i, j int) bool {
+		if actions[i].Target != actions[j].Target {
+			return actions[i].Target < actions[j].Target
+		}
+		return actions[i].Timestamp.Before(actions[j].Timestamp)
+	})
+
+	var result []domain.ActionRequest
+	result = append(result, actions[0])
+
+	for i := 1; i < len(actions); i++ {
+		prev := result[len(result)-1]
+		curr := actions[i]
+
+		// Same target and within 5 seconds = duplicate.
+		if curr.Target == prev.Target &&
+			curr.Timestamp.Sub(prev.Timestamp).Abs() < 5*time.Second &&
+			curr.ActionType == prev.ActionType {
+			// Keep higher-authority source.
+			if sourcePriority(curr.Source) > sourcePriority(prev.Source) {
+				result[len(result)-1] = curr
+			}
+			continue
+		}
+
+		result = append(result, curr)
+	}
+
+	return result
+}
+
+// sourcePriority returns the authority ranking of a source (higher = more authoritative).
+func sourcePriority(s domain.Source) int {
+	switch s {
+	case domain.SourceHook:
+		return 4
+	case domain.SourceMCP:
+		return 3
+	case domain.SourceGitDiff:
+		return 2
+	case domain.SourceShellHist:
+		return 1
+	default:
+		return 0
+	}
+}
+
+// buildSummary constructs a RecapSummary from the final action list.
+func (r *RecapService) buildSummary(actions []domain.ActionRequest) RecapSummary {
+	var s RecapSummary
+	s.TotalActions = len(actions)
+
+	seenFiles := make(map[string]bool)
+
+	for _, a := range actions {
+		switch a.Category {
+		case domain.CategoryMutation:
+			s.Mutations++
+		case domain.CategoryObservation:
+			s.Observations++
+		}
+
+		switch a.ActionType {
+		case domain.ActionInstallPkg:
+			pkg := PackageInfo{
+				Name:   a.Target,
+				Source: a.Source,
+			}
+			if v, ok := a.Parameters["version"]; ok {
+				pkg.Version = fmt.Sprint(v)
+			}
+			s.PackagesAdded = append(s.PackagesAdded, pkg)
+
+		case domain.ActionWriteFile, domain.ActionEditFile:
+			if !seenFiles[a.Target] {
+				fc := FileChange{
+					Path:   a.Target,
+					Action: a.ActionType,
+				}
+				if add, ok := a.Parameters["lines_added"]; ok {
+					if n, ok := add.(int); ok {
+						fc.LinesAdd = n
+					}
+				}
+				if del, ok := a.Parameters["lines_deleted"]; ok {
+					if n, ok := del.(int); ok {
+						fc.LinesDel = n
+					}
+				}
+				if a.ActionType == domain.ActionWriteFile {
+					s.FilesCreated = append(s.FilesCreated, fc)
+				} else {
+					s.FilesModified = append(s.FilesModified, fc)
+				}
+				seenFiles[a.Target] = true
+			}
+
+		case domain.ActionDeleteFile:
+			s.FilesDeleted = append(s.FilesDeleted, FileChange{
+				Path:   a.Target,
+				Action: a.ActionType,
+			})
+
+		case domain.ActionRunCommand, domain.ActionRunScript:
+			ci := CommandInfo{
+				Command: a.Target,
+				Type:    a.ActionType,
+			}
+			if a.Result != nil {
+				ci.Duration = int(a.Result.DurationMs / 1000)
+			}
+			s.CommandsRun = append(s.CommandsRun, ci)
+		}
+	}
+
+	return s
+}
+
+// GetGitDiff executes git diff and returns the raw text.
+func GetGitDiff(projectRoot, fromRef string) (diffText, statText string, err error) {
+	args := []string{"diff", "--unified=5"}
+	if fromRef != "" {
+		args = append(args, fromRef)
+	}
+
+	cmd := exec.Command("git", args...)
+	cmd.Dir = projectRoot
+	out, err := cmd.Output()
+	if err != nil {
+		return "", "", fmt.Errorf("git diff: %w", err)
+	}
+	diffText = string(out)
+
+	// Get stat
+	statArgs := []string{"diff", "--stat"}
+	if fromRef != "" {
+		statArgs = append(statArgs, fromRef)
+	}
+	cmd = exec.Command("git", statArgs...)
+	cmd.Dir = projectRoot
+	out, err = cmd.Output()
+	if err != nil {
+		return diffText, "", nil // stat is optional
+	}
+	statText = strings.TrimSpace(string(out))
+
+	return diffText, statText, nil
+}
