@@ -14,14 +14,15 @@ import (
 // Server is the SentinelOS HTTP daemon that receives hook events from
 // AI agents and serves the REST API.
 type Server struct {
-	httpServer *http.Server
-	mu         sync.RWMutex
-	listener   net.Listener
-	handler    port.HookHandler
-	store      port.SessionStore
-	startTime  time.Time
-	version    string
-	mode       string
+	httpServer  *http.Server
+	mu          sync.RWMutex
+	listener    net.Listener
+	handler     port.HookHandler
+	store       port.SessionStore
+	startTime   time.Time
+	version     string
+	mode        string
+	EventBroker *EventBroker
 }
 
 // Config holds the settings needed to create a Server.
@@ -34,10 +35,11 @@ type Config struct {
 // New creates a Server but does not start listening.
 func New(cfg Config, handler port.HookHandler, store port.SessionStore) *Server {
 	s := &Server{
-		handler: handler,
-		store:   store,
-		version: cfg.Version,
-		mode:    cfg.Mode,
+		handler:     handler,
+		store:       store,
+		version:     cfg.Version,
+		mode:        cfg.Mode,
+		EventBroker: NewEventBroker(),
 	}
 
 	mux := http.NewServeMux()
@@ -57,6 +59,9 @@ func New(cfg Config, handler port.HookHandler, store port.SessionStore) *Server 
 	mux.HandleFunc("GET /api/v1/sessions/{id}/actions", s.handleGetActions)
 	mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/end", s.handleEndSession)
+
+	// SSE event stream
+	mux.HandleFunc("GET /api/v1/events", s.EventBroker.handleSSE)
 
 	wrapped := chain(mux,
 		requestID,
