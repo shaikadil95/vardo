@@ -14,6 +14,7 @@ import (
 func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen port.CommitMessageGenerator) *cobra.Command {
 	var apply bool
 	var clipboard bool
+	var sessionFlag string
 
 	cmd := &cobra.Command{
 		Use:   "commit [session-id]",
@@ -23,11 +24,12 @@ func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen p
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
-			// Resolve session ID (from arg or active session).
-			var sessionID string
-			if len(args) > 0 {
+			// Resolve session ID: --session flag > positional arg > active session.
+			sessionID := sessionFlag
+			if sessionID == "" && len(args) > 0 {
 				sessionID = args[0]
-			} else {
+			}
+			if sessionID == "" {
 				activeID, err := sessionSvc.GetActiveSessionID(ctx)
 				if err != nil {
 					return fmt.Errorf("looking up active session: %w", err)
@@ -82,6 +84,7 @@ func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen p
 		},
 	}
 
+	cmd.Flags().StringVar(&sessionFlag, "session", "", "Session ID (defaults to active session)")
 	cmd.Flags().BoolVar(&apply, "apply", false, "Stage all changes and commit with the generated message")
 	cmd.Flags().BoolVar(&clipboard, "clipboard", false, "Copy the commit message to clipboard")
 

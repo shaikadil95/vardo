@@ -14,6 +14,7 @@ func newExportCmd(sessionSvc *app.SessionService, exportSvc *app.ExportService) 
 	var format string
 	var output string
 	var clipboard bool
+	var sessionFlag string
 
 	cmd := &cobra.Command{
 		Use:   "export [session-id]",
@@ -28,11 +29,12 @@ Formats:
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := context.Background()
 
-			// Resolve session ID.
-			sessionID := ""
-			if len(args) > 0 {
+			// Resolve session ID: --session flag > positional arg > active session.
+			sessionID := sessionFlag
+			if sessionID == "" && len(args) > 0 {
 				sessionID = args[0]
-			} else {
+			}
+			if sessionID == "" {
 				activeID, err := sessionSvc.GetActiveSessionID(ctx)
 				if err != nil {
 					return fmt.Errorf("looking up active session: %w", err)
@@ -74,6 +76,7 @@ Formats:
 		},
 	}
 
+	cmd.Flags().StringVar(&sessionFlag, "session", "", "Session ID (defaults to active session)")
 	cmd.Flags().StringVarP(&format, "format", "f", "markdown", "Export format: markdown, bash, json")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Write to file instead of stdout")
 	cmd.Flags().BoolVar(&clipboard, "clipboard", false, "Copy to system clipboard")

@@ -9,14 +9,16 @@ import (
 )
 
 func newEndCmd(sessionSvc *app.SessionService) *cobra.Command {
+	var sessionFlag string
+
 	cmd := &cobra.Command{
 		Use:   "end [session-id]",
 		Short: "End the current recording session",
 		Long:  "End a SentinelOS session and compute final stats. If no session ID is given, ends the active session.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var sessionID string
-			if len(args) > 0 {
+			sessionID := sessionFlag
+			if sessionID == "" && len(args) > 0 {
 				sessionID = args[0]
 			}
 			// EndSession handles empty ID by looking up active session.
@@ -39,5 +41,6 @@ func newEndCmd(sessionSvc *app.SessionService) *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVar(&sessionFlag, "session", "", "Session ID (defaults to active session)")
 	return cmd
 }
