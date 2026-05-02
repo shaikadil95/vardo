@@ -33,11 +33,11 @@ func NewRecapService(store port.SessionStore, normalizer port.Normalizer, ingest
 
 // RecapResult holds the output of a recap operation.
 type RecapResult struct {
-	Session       domain.Session
-	Actions       []domain.ActionRequest
-	Summary       RecapSummary
-	Duration      time.Duration
-	IngestErrors  []IngestError
+	Session      domain.Session
+	Actions      []domain.ActionRequest
+	Summary      RecapSummary
+	Duration     time.Duration
+	IngestErrors []IngestError
 }
 
 // RecapSummary provides high-level stats.
@@ -62,10 +62,10 @@ type PackageInfo struct {
 
 // FileChange describes a modified file.
 type FileChange struct {
-	Path      string
-	LinesAdd  int
-	LinesDel  int
-	Action    domain.ActionType
+	Path     string
+	LinesAdd int
+	LinesDel int
+	Action   domain.ActionType
 }
 
 // CommandInfo describes a shell command.

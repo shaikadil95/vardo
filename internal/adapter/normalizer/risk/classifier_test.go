@@ -17,9 +17,9 @@ func TestClassifier_NilInput(t *testing.T) {
 
 func TestClassifier_SetsCategory(t *testing.T) {
 	tests := []struct {
-		name     string
-		action   domain.ActionType
-		wantCat  domain.Category
+		name    string
+		action  domain.ActionType
+		wantCat domain.Category
 	}{
 		{"read is observation", domain.ActionReadFile, domain.CategoryObservation},
 		{"list is observation", domain.ActionListDir, domain.CategoryObservation},

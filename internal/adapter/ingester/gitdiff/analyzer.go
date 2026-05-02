@@ -25,12 +25,12 @@ const (
 
 // FileChange represents a single file's changes parsed from git diff.
 type FileChange struct {
-	Path       string
-	OldPath    string // Only set for renames
-	Status     FileStatus
-	Additions  int
-	Deletions  int
-	IsBinary   bool
+	Path      string
+	OldPath   string // Only set for renames
+	Status    FileStatus
+	Additions int
+	Deletions int
+	IsBinary  bool
 }
 
 // Analyzer implements port.Ingester for git diff text.

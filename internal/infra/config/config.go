@@ -8,12 +8,12 @@ import (
 
 // Config holds all sentinel configuration.
 type Config struct {
-	General  GeneralConfig  `json:"general"`
-	Hooks    HooksConfig    `json:"hooks"`
-	Recap    RecapConfig    `json:"recap"`
-	Commit   CommitConfig   `json:"commit"`
-	DataDir  string         `json:"data_dir"`
-	LogLevel string         `json:"log_level"`
+	General  GeneralConfig `json:"general"`
+	Hooks    HooksConfig   `json:"hooks"`
+	Recap    RecapConfig   `json:"recap"`
+	Commit   CommitConfig  `json:"commit"`
+	DataDir  string        `json:"data_dir"`
+	LogLevel string        `json:"log_level"`
 }
 
 // GeneralConfig contains general application settings.
@@ -30,14 +30,14 @@ type HooksConfig struct {
 
 // RecapConfig contains recap engine settings.
 type RecapConfig struct {
-	NoiseFilter     string   `json:"noise_filter"`     // "aggressive", "moderate", "verbose"
+	NoiseFilter     string   `json:"noise_filter"` // "aggressive", "moderate", "verbose"
 	ShellHistory    bool     `json:"shell_history"`
 	ExcludePatterns []string `json:"exclude_patterns"`
 }
 
 // CommitConfig contains commit message generator settings.
 type CommitConfig struct {
-	Format           string `json:"format"`             // "conventional"
+	Format           string `json:"format"` // "conventional"
 	IncludeSessionID bool   `json:"include_session_id"`
 	MaxSubjectLen    int    `json:"max_subject_len"`
 }

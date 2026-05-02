@@ -31,14 +31,14 @@
 
 | # | Task | Status | Depends On | Deliverable |
 |---|------|--------|------------|-------------|
-| 2.1 | Normalizer interface + risk classifier | ⬜ Pending | 1.2 | `port/normalizer.go` + risk rules from PRD §11.2 |
-| 2.2 | Session management (start/end/active) | ⬜ Pending | 1.4 | `sentinel start` + `sentinel end` commands |
-| 2.3 | Shell history parser | ⬜ Pending | 1.5 | zsh extended + bash plain → []ActionRequest |
-| 2.4 | Configuration system (koanf + TOML) | ⬜ Pending | 1.1 | `~/.config/sentinel/config.toml` loading |
-| 2.5 | Recap composer (orchestrator) | ⬜ Pending | 2.1, 2.2, 1.6, 1.7, 2.3 | Merged, deduped, normalized actions |
-| 2.6 | Noise filter | ⬜ Pending | 2.5, 2.4 | Filtered output per config level |
-| 2.7 | Terminal output (recap view) | ⬜ Pending | 2.6 | Structured display with lipgloss |
-| 2.8 | `sentinel recap` CLI command | ⬜ Pending | 2.7, 2.4 | Full recap pipeline wired end-to-end |
+| 2.1 | Normalizer interface + risk classifier | ✅ Done | 1.2 | `port/normalizer.go` + risk rules from PRD §11.2 |
+| 2.2 | Session management (start/end/active) | ✅ Done | 1.4 | `sentinel start` + `sentinel end` commands |
+| 2.3 | Shell history parser | ✅ Done | 1.5 | zsh extended + bash plain → []ActionRequest |
+| 2.4 | Configuration system (koanf + TOML) | ✅ Done | 1.1 | `~/.config/sentinel/config.toml` loading |
+| 2.5 | Recap composer (orchestrator) | ✅ Done | 2.1, 2.2, 1.6, 1.7, 2.3 | Merged, deduped, normalized actions |
+| 2.6 | Noise filter | ✅ Done | 2.5, 2.4 | Filtered output per config level |
+| 2.7 | Terminal output (recap view) | ✅ Done | 2.6 | Structured display with lipgloss |
+| 2.8 | `sentinel recap` CLI command | ✅ Done | 2.7, 2.4 | Full recap pipeline wired end-to-end |
 
 **Key decisions:**
 - `sentinel end` is explicit (user runs it) OR implicit (inferred from session timeout / next `sentinel start`).
@@ -52,14 +52,14 @@
 
 | # | Task | Status | Depends On | Deliverable |
 |---|------|--------|------------|-------------|
-| 3.1 | HTTP daemon core | ⬜ Pending | 2.2, 2.1 | Daemon starts, hook endpoints respond |
-| 3.2 | Daemon lifecycle & PID management | ⬜ Pending | 3.1 | Double-start prevention, stale PID cleanup |
-| 3.3 | REST API endpoints | ⬜ Pending | 3.1 | Full /api/v1/* from PRD §22.3 |
-| 3.4 | SSE event stream | ⬜ Pending | 3.3 | GET /api/v1/events live updates |
-| 3.5 | Hook → ActionRequest normalization | ⬜ Pending | 3.1, 1.4 | Claude Code payloads → stored actions |
-| 3.6 | `sentinel init` command | ⬜ Pending | 3.2 | Agent detection + config writing + merge |
-| 3.7 | Export engine (Markdown) | ⬜ Pending | 2.5 | Fix Recipe + clipboard integration |
-| 3.8 | Commit message generator | ⬜ Pending | 2.5 | `sentinel commit` with Conventional Commits |
+| 3.1 | HTTP daemon core | ✅ Done | 2.2, 2.1 | Go 1.22+ net/http server with hook endpoints, health check, middleware |
+| 3.2 | Daemon lifecycle & PID management | ✅ Done | 3.1 | PID file write/read/remove, stale PID cleanup, double-start prevention |
+| 3.3 | REST API endpoints | ✅ Done | 3.1 | GET/POST /api/v1/sessions/*, actions, active session |
+| 3.4 | SSE event stream | ✅ Done | 3.3 | EventBroker with fan-out, heartbeat, non-blocking broadcast |
+| 3.5 | Hook → ActionRequest normalization | ✅ Done | 3.1, 1.4 | Claude Code + Copilot CLI payload normalization, tool name mapping |
+| 3.6 | `sentinel init` command | ✅ Done | 3.2 | Agent detection, .claude/settings.json merge, .github/hooks/ for Copilot CLI |
+| 3.7 | Export engine (Markdown + Bash + JSON) | ✅ Done | 2.5 | Fix Recipe, replay scripts, JSON export + ExportService dispatch |
+| 3.8 | Commit message generator | ✅ Done | 2.5 | Conventional Commits (type/scope/subject/body/footer pipeline) |
 
 **Key decisions:**
 - Daemon holds exclusive bbolt lock. CLI commands detect lock and route through HTTP API to daemon. If daemon not running, CLI opens bbolt directly.
@@ -282,3 +282,4 @@ type HookHandler interface {
 |------|--------|
 | 2026-05-02 | Initial plan created |
 | 2026-05-02 | Review fixes: added RawInput, Normalizer, sentinel end, yarn.lock, PID lifecycle, REST API, SSE, expanded init spec, removed go-diff/bubbletea from scope, added dependency column, added benchmarks, added bbolt lock strategy, added hook contract spec |
+| 2025-07-20 | Phase 3 complete: HTTP daemon, hook normalization (Claude Code + Copilot CLI), REST API, SSE, PID lifecycle, sentinel init/serve/export/commit/history commands, export engine (markdown/bash/json), noop policy, agent detector, DI wiring |

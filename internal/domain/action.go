@@ -50,11 +50,11 @@ const (
 type Source string
 
 const (
-	SourceHook        Source = "hook"
-	SourceMCP         Source = "mcp"
-	SourceGitDiff     Source = "git_diff"
-	SourceShellHist   Source = "shell_history"
-	SourceVSCodeHook  Source = "vscode_hook"
+	SourceHook       Source = "hook"
+	SourceMCP        Source = "mcp"
+	SourceGitDiff    Source = "git_diff"
+	SourceShellHist  Source = "shell_history"
+	SourceVSCodeHook Source = "vscode_hook"
 )
 
 // Result captures the outcome after an action executes.

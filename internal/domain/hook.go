@@ -4,10 +4,10 @@ import "time"
 
 // Hook event name constants.
 const (
-	HookPreToolUse  = "PreToolUse"
-	HookPostToolUse = "PostToolUse"
+	HookPreToolUse   = "PreToolUse"
+	HookPostToolUse  = "PostToolUse"
 	HookSessionStart = "SessionStart"
-	HookSessionEnd  = "SessionEnd"
+	HookSessionEnd   = "SessionEnd"
 )
 
 // Agent type constants identify the source AI agent.

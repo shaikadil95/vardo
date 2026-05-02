@@ -1,0 +1,136 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/vardotech/sentinel/internal/domain"
+	"github.com/vardotech/sentinel/internal/port"
+
+	hookIngester "github.com/vardotech/sentinel/internal/adapter/ingester/hook"
+)
+
+// HookService implements port.HookHandler, orchestrating the full hook
+// processing pipeline: normalize → classify → evaluate → record.
+type HookService struct {
+	store      port.SessionStore
+	normalizer port.Normalizer
+	policy     port.PolicyEvaluator
+	ingester   *hookIngester.Normalizer
+}
+
+// NewHookService creates a HookService with the given dependencies.
+func NewHookService(
+	store port.SessionStore,
+	normalizer port.Normalizer,
+	policy port.PolicyEvaluator,
+	ingester *hookIngester.Normalizer,
+) *HookService {
+	return &HookService{
+		store:      store,
+		normalizer: normalizer,
+		policy:     policy,
+		ingester:   ingester,
+	}
+}
+
+// HandlePreToolUse processes a PreToolUse hook and returns an allow/deny decision.
+// On any internal error, it returns allow (graceful degradation) so the agent is never
+// blocked by SentinelOS failures.
+func (h *HookService) HandlePreToolUse(ctx context.Context, event domain.HookEvent) (domain.HookResponse, error) {
+	// 1. Convert event to ActionRequest via hook ingester
+	actions, err := h.ingester.Ingest(ctx, domain.HookPayloadInput{Event: event})
+	if err != nil || len(actions) == 0 {
+		return domain.HookResponse{Decision: domain.DecisionAllow}, nil
+	}
+	action := actions[0]
+
+	// 2. Classify risk
+	if h.normalizer != nil {
+		_ = h.normalizer.Normalize(ctx, &action)
+	}
+
+	// 3. Evaluate policy
+	if h.policy != nil {
+		decision, err := h.policy.Evaluate(ctx, action)
+		if err != nil {
+			return domain.HookResponse{Decision: domain.DecisionAllow}, nil
+		}
+		if decision.Decision == domain.DecisionDeny {
+			return domain.HookResponse{
+				Decision:   domain.DecisionDeny,
+				Reason:     decision.Reason,
+				Suggestion: decision.Suggestion,
+			}, nil
+		}
+	}
+
+	// 4. Allow (recording happens async in PostToolUse)
+	return domain.HookResponse{Decision: domain.DecisionAllow}, nil
+}
+
+// HandlePostToolUse records the result of a completed tool call.
+func (h *HookService) HandlePostToolUse(ctx context.Context, event domain.HookEvent) error {
+	// 1. Convert to ActionRequest
+	actions, err := h.ingester.Ingest(ctx, domain.HookPayloadInput{Event: event})
+	if err != nil || len(actions) == 0 {
+		return nil
+	}
+	action := actions[0]
+
+	// 2. Normalize
+	if h.normalizer != nil {
+		_ = h.normalizer.Normalize(ctx, &action)
+	}
+
+	// 3. Resolve session ID
+	sessionID := event.SessionID
+	if sessionID == "" {
+		activeID, err := h.store.GetActiveSession(ctx)
+		if err != nil || activeID == "" {
+			return nil
+		}
+		sessionID = activeID
+	}
+	action.SessionID = sessionID
+
+	// 4. Record to store
+	return h.store.RecordAction(ctx, sessionID, action)
+}
+
+// HandleSessionStart creates a new session and marks it active.
+func (h *HookService) HandleSessionStart(ctx context.Context, event domain.HookEvent) error {
+	session := domain.Session{
+		ID:        domain.NewID(),
+		StartedAt: time.Now(),
+		Agent:     event.AgentType,
+		Project:   event.CWD,
+	}
+	if event.SessionID != "" {
+		session.ID = event.SessionID
+	}
+
+	if err := h.store.CreateSession(ctx, session); err != nil {
+		return fmt.Errorf("creating session: %w", err)
+	}
+	return h.store.SetActiveSession(ctx, session.ID)
+}
+
+// HandleSessionEnd ends a session and clears the active marker.
+func (h *HookService) HandleSessionEnd(ctx context.Context, event domain.HookEvent) error {
+	sessionID := event.SessionID
+	if sessionID == "" {
+		activeID, err := h.store.GetActiveSession(ctx)
+		if err != nil || activeID == "" {
+			return nil
+		}
+		sessionID = activeID
+	}
+
+	if err := h.store.EndSession(ctx, sessionID); err != nil {
+		return fmt.Errorf("ending session: %w", err)
+	}
+	_ = h.store.ClearActiveSession(ctx)
+	return nil
+}

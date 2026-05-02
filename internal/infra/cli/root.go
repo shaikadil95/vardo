@@ -7,6 +7,7 @@ import (
 	"github.com/vardotech/sentinel/internal/app"
 	"github.com/vardotech/sentinel/internal/infra/config"
 	"github.com/vardotech/sentinel/internal/infra/server"
+	"github.com/vardotech/sentinel/internal/port"
 )
 
 var (
@@ -51,9 +52,29 @@ then presents structured session summaries and exports.`,
 		rootCmd.AddCommand(newRecapCmd(deps.SessionService, deps.RecapService))
 	}
 
+	// Add history command.
+	if deps != nil && deps.SessionService != nil {
+		rootCmd.AddCommand(newHistoryCmd(deps.SessionService))
+	}
+
+	// Add commit command.
+	if deps != nil && deps.SessionService != nil && deps.Store != nil && deps.CommitGen != nil {
+		rootCmd.AddCommand(newCommitCmd(deps.SessionService, deps.Store, deps.CommitGen))
+	}
+
+	// Add export command.
+	if deps != nil && deps.SessionService != nil && deps.ExportService != nil {
+		rootCmd.AddCommand(newExportCmd(deps.SessionService, deps.ExportService))
+	}
+
 	// Add serve command if config and server factory are available.
 	if deps != nil && deps.Config != nil && deps.ServerFactory != nil {
 		rootCmd.AddCommand(newServeCmd(deps.Config, deps.ServerFactory))
+	}
+
+	// Add init command (only needs config).
+	if deps != nil {
+		rootCmd.AddCommand(newInitCmd(deps))
 	}
 
 	return rootCmd
@@ -63,6 +84,9 @@ then presents structured session summaries and exports.`,
 type Dependencies struct {
 	SessionService *app.SessionService
 	RecapService   *app.RecapService
+	ExportService  *app.ExportService
+	CommitGen      port.CommitMessageGenerator
+	Store          port.SessionStore
 	Config         *config.Config
 	ServerFactory  func() *server.Server
 }

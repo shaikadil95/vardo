@@ -1,0 +1,126 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"github.com/vardotech/sentinel/internal/app"
+	"github.com/vardotech/sentinel/internal/port"
+)
+
+func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen port.CommitMessageGenerator) *cobra.Command {
+	var apply bool
+	var clipboard bool
+
+	cmd := &cobra.Command{
+		Use:   "commit [session-id]",
+		Short: "Generate a commit message from session actions",
+		Long:  "Generate a Conventional Commits formatted commit message from the actions recorded in a session.",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+
+			// Resolve session ID (from arg or active session).
+			var sessionID string
+			if len(args) > 0 {
+				sessionID = args[0]
+			} else {
+				activeID, err := sessionSvc.GetActiveSessionID(ctx)
+				if err != nil {
+					return fmt.Errorf("looking up active session: %w", err)
+				}
+				if activeID == "" {
+					return fmt.Errorf("no active session; provide a session ID or start a session first")
+				}
+				sessionID = activeID
+			}
+
+			// Load session and actions.
+			session, err := sessionSvc.GetSession(ctx, sessionID)
+			if err != nil {
+				return fmt.Errorf("getting session: %w", err)
+			}
+
+			actions, err := store.GetActions(ctx, sessionID)
+			if err != nil {
+				return fmt.Errorf("getting actions: %w", err)
+			}
+
+			// Generate commit message.
+			msg, err := gen.Generate(ctx, session, actions)
+			if err != nil {
+				return fmt.Errorf("generating commit: %w", err)
+			}
+
+			// Display the message.
+			fmt.Fprintln(cmd.OutOrStdout(), "━━━ Generated Commit Message ━━━")
+			fmt.Fprintln(cmd.OutOrStdout())
+			fmt.Fprintln(cmd.OutOrStdout(), msg.Full())
+			fmt.Fprintln(cmd.OutOrStdout())
+
+			// --clipboard: copy to clipboard.
+			if clipboard {
+				if err := copyToClipboard(msg.Full()); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: clipboard copy failed: %v\n", err)
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), "📋 Copied to clipboard")
+				}
+			}
+
+			// --apply: stage all + commit.
+			if apply {
+				if err := applyCommit(session.Project, msg.Full()); err != nil {
+					return fmt.Errorf("applying commit: %w", err)
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), "✅ Changes committed")
+			}
+
+			return nil
+		},
+	}
+
+	cmd.Flags().BoolVar(&apply, "apply", false, "Stage all changes and commit with the generated message")
+	cmd.Flags().BoolVar(&clipboard, "clipboard", false, "Copy the commit message to clipboard")
+
+	return cmd
+}
+
+func copyToClipboard(text string) error {
+	for _, c := range []struct {
+		name string
+		args []string
+	}{
+		{"pbcopy", nil},
+		{"xclip", []string{"-selection", "clipboard"}},
+		{"xsel", []string{"--clipboard", "--input"}},
+	} {
+		path, err := exec.LookPath(c.name)
+		if err != nil {
+			continue
+		}
+		p := exec.Command(path, c.args...)
+		p.Stdin = strings.NewReader(text)
+		return p.Run()
+	}
+	return fmt.Errorf("no clipboard command found (install pbcopy, xclip, or xsel)")
+}
+
+func applyCommit(projectRoot, message string) error {
+	add := exec.Command("git", "add", "-A")
+	add.Dir = projectRoot
+	if out, err := add.CombinedOutput(); err != nil {
+		return fmt.Errorf("git add: %s", out)
+	}
+
+	commit := exec.Command("git", "commit", "-m", message)
+	commit.Dir = projectRoot
+	commit.Stderr = os.Stderr
+	if out, err := commit.CombinedOutput(); err != nil {
+		return fmt.Errorf("git commit: %s", out)
+	}
+
+	return nil
+}
