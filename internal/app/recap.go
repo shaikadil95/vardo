@@ -2,12 +2,11 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/vardotech/sentinel/internal/domain"
@@ -17,19 +16,22 @@ import (
 // RecapService orchestrates all ingesters, merges results, deduplicates,
 // and produces a unified timeline of actions for a session.
 type RecapService struct {
-	store      port.SessionStore
+	store      port.ReadableSessionStore
 	ingesters  []port.Ingester
 	normalizer port.Normalizer
 	filter     *NoiseFilter
+	vcs        port.VCSReader
 }
 
 // NewRecapService creates a RecapService.
-func NewRecapService(store port.SessionStore, normalizer port.Normalizer, ingesters []port.Ingester, filter *NoiseFilter) *RecapService {
+// vcs may be nil; git diff ingestion is skipped when it is.
+func NewRecapService(store port.ReadableSessionStore, normalizer port.Normalizer, ingesters []port.Ingester, filter *NoiseFilter, vcs port.VCSReader) *RecapService {
 	return &RecapService{
 		store:      store,
 		ingesters:  ingesters,
 		normalizer: normalizer,
 		filter:     filter,
+		vcs:        vcs,
 	}
 }
 
@@ -116,7 +118,7 @@ func (r *RecapService) Recap(ctx context.Context, sessionID string) (*RecapResul
 			if err != nil {
 				// Type mismatch errors are expected and silently skipped.
 				// Only track errors where the input type matched but processing failed.
-				if !isTypeMismatch(err) {
+				if !errors.Is(err, port.ErrInputNotSupported) {
 					ingestErrors = append(ingestErrors, IngestError{
 						Ingester: fmt.Sprintf("ingester-%d", i),
 						Err:      err,
@@ -210,7 +212,7 @@ func (r *RecapService) RecapBranch(ctx context.Context, branch string) (*RecapRe
 		for _, input := range inputs {
 			actions, err := ingester.Ingest(ctx, input)
 			if err != nil {
-				if !isTypeMismatch(err) {
+				if !errors.Is(err, port.ErrInputNotSupported) {
 					ingestErrors = append(ingestErrors, IngestError{
 						Ingester: fmt.Sprintf("ingester-%d", i),
 						Err:      err,
@@ -262,8 +264,8 @@ func (r *RecapService) RecapBranch(ctx context.Context, branch string) (*RecapRe
 func (r *RecapService) buildBranchInputs(earliest domain.Session) []domain.RawInput {
 	var inputs []domain.RawInput
 
-	if earliest.Project != "" {
-		diffText, statText, err := GetGitDiff(earliest.Project, earliest.Checkpoint)
+	if earliest.Project != "" && r.vcs != nil {
+		diffText, statText, err := r.vcs.Diff(earliest.Project, earliest.Checkpoint)
 		if err == nil && (diffText != "" || statText != "") {
 			inputs = append(inputs, domain.GitDiffInput{
 				DiffText: diffText,
@@ -279,7 +281,7 @@ func (r *RecapService) buildBranchInputs(earliest domain.Session) []domain.RawIn
 	inputs = append(inputs, &domain.ShellHistoryInput{
 		SessionStart: earliest.StartedAt.Unix(),
 		SessionEnd:   0, // 0 = now
-		Shell:        "zsh",
+		Shell:        detectShell(),
 	})
 
 	return inputs
@@ -291,8 +293,8 @@ func (r *RecapService) buildInputs(session domain.Session) []domain.RawInput {
 	var inputs []domain.RawInput
 
 	// Git diff input.
-	if session.Project != "" {
-		diffText, statText, err := GetGitDiff(session.Project, session.Checkpoint)
+	if session.Project != "" && r.vcs != nil {
+		diffText, statText, err := r.vcs.Diff(session.Project, session.Checkpoint)
 		if err == nil && (diffText != "" || statText != "") {
 			inputs = append(inputs, domain.GitDiffInput{
 				DiffText: diffText,
@@ -309,11 +311,11 @@ func (r *RecapService) buildInputs(session domain.Session) []domain.RawInput {
 		}
 	}
 
-	// Shell history input.
+	// Shell history input — use the user's actual shell for history priority.
 	inputs = append(inputs, &domain.ShellHistoryInput{
 		SessionStart: session.StartedAt.Unix(),
 		SessionEnd:   0, // 0 means "now"
-		Shell:        "zsh",
+		Shell:        detectShell(),
 	})
 
 	return inputs
@@ -344,11 +346,13 @@ func (r *RecapService) discoverLockfile(projectRoot string) *domain.LockfileInpu
 	return nil
 }
 
-// isTypeMismatch returns true if the error indicates an ingester received
-// an input type it doesn't handle (expected behavior, not a real failure).
-func isTypeMismatch(err error) bool {
-	msg := err.Error()
-	return strings.Contains(msg, "expected") && strings.Contains(msg, "got")
+// detectShell returns the user's current shell binary path from $SHELL,
+// defaulting to "zsh" when the variable is unset.
+func detectShell() string {
+	if s := os.Getenv("SHELL"); s != "" {
+		return s
+	}
+	return "zsh"
 }
 
 // RecapFromInputs performs a recap with explicit raw inputs for each ingester.
@@ -540,35 +544,4 @@ func (r *RecapService) buildSummary(actions []domain.ActionRequest) RecapSummary
 	}
 
 	return s
-}
-
-// GetGitDiff executes git diff and returns the raw text.
-func GetGitDiff(projectRoot, fromRef string) (diffText, statText string, err error) {
-	args := []string{"diff", "--unified=5"}
-	if fromRef != "" {
-		args = append(args, fromRef)
-	}
-
-	cmd := exec.Command("git", args...)
-	cmd.Dir = projectRoot
-	out, err := cmd.Output()
-	if err != nil {
-		return "", "", fmt.Errorf("git diff: %w", err)
-	}
-	diffText = string(out)
-
-	// Get stat
-	statArgs := []string{"diff", "--stat"}
-	if fromRef != "" {
-		statArgs = append(statArgs, fromRef)
-	}
-	cmd = exec.Command("git", statArgs...)
-	cmd.Dir = projectRoot
-	out, err = cmd.Output()
-	if err != nil {
-		return diffText, "", nil // stat is optional
-	}
-	statText = strings.TrimSpace(string(out))
-
-	return diffText, statText, nil
 }

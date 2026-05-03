@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/vardotech/sentinel/internal/domain"
@@ -15,34 +13,45 @@ import (
 // SessionService manages session lifecycle — start, end, active tracking.
 type SessionService struct {
 	store port.SessionStore
+	vcs   port.VCSReader
 }
 
-// NewSessionService creates a SessionService with the given store.
-func NewSessionService(store port.SessionStore) *SessionService {
-	return &SessionService{store: store}
+// NewSessionService creates a SessionService with the given store and VCS reader.
+// vcs may be nil; git detection is skipped when it is.
+func NewSessionService(store port.SessionStore, vcs port.VCSReader) *SessionService {
+	return &SessionService{store: store, vcs: vcs}
 }
 
 // StartSession creates a new session, records the current git HEAD as checkpoint,
 // and marks it as the active session.
 func (s *SessionService) StartSession(ctx context.Context, opts StartOptions) (domain.Session, error) {
-	// Detect project root and git HEAD.
 	projectRoot := opts.ProjectRoot
-	if projectRoot == "" {
-		var err error
-		projectRoot, err = detectProjectRoot()
+	if projectRoot == "" && s.vcs != nil {
+		root, err := s.vcs.ProjectRoot("")
 		if err != nil {
 			projectRoot, _ = os.Getwd()
+		} else {
+			projectRoot = root
 		}
 	}
+	if projectRoot == "" {
+		projectRoot, _ = os.Getwd()
+	}
 
-	headSHA := getGitHEAD(projectRoot)
+	var headSHA, branch string
+	if s.vcs != nil {
+		headSHA = s.vcs.HEAD(projectRoot)
+		branch = opts.Branch
+		if branch == "" {
+			branch = s.vcs.Branch(projectRoot)
+		}
+	} else {
+		branch = opts.Branch
+	}
+
 	agent := opts.Agent
 	if agent == "" {
 		agent = detectAgent()
-	}
-	branch := opts.Branch
-	if branch == "" {
-		branch = detectBranch(projectRoot)
 	}
 
 	session := domain.Session{
@@ -58,7 +67,6 @@ func (s *SessionService) StartSession(ctx context.Context, opts StartOptions) (d
 		return domain.Session{}, fmt.Errorf("creating session: %w", err)
 	}
 
-	// Mark as active session.
 	if err := s.store.SetActiveSession(ctx, session.ID); err != nil {
 		return domain.Session{}, fmt.Errorf("setting active session: %w", err)
 	}
@@ -84,7 +92,6 @@ func (s *SessionService) EndSession(ctx context.Context, sessionID string) (doma
 		return domain.Session{}, fmt.Errorf("ending session: %w", err)
 	}
 
-	// Clear active session marker.
 	_ = s.store.ClearActiveSession(ctx)
 
 	session, err := s.store.GetSession(ctx, sessionID)
@@ -131,45 +138,8 @@ type StartOptions struct {
 	Branch      string // Override branch detection
 }
 
-// detectProjectRoot finds the git repository root.
-func detectProjectRoot() (string, error) {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	out, err := cmd.Output()
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// getGitHEAD returns the current HEAD SHA.
-func getGitHEAD(dir string) string {
-	cmd := exec.Command("git", "rev-parse", "HEAD")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
-// detectBranch returns the current git branch, or empty string in detached HEAD state.
-func detectBranch(dir string) string {
-	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	branch := strings.TrimSpace(string(out))
-	if branch == "HEAD" { // detached HEAD
-		return ""
-	}
-	return branch
-}
-
 // detectAgent looks for known agent indicators.
 func detectAgent() string {
-	// Check environment variables that agents explicitly set during sessions.
 	if os.Getenv("CLAUDE_CODE") != "" {
 		return "claude"
 	}
@@ -179,6 +149,5 @@ func detectAgent() string {
 	if os.Getenv("CURSOR_SESSION") != "" {
 		return "cursor"
 	}
-
 	return "unknown"
 }

@@ -71,7 +71,7 @@ func TestRecapBranch_AggregatesAcrossSessions(t *testing.T) {
 		actions:  map[string][]domain.ActionRequest{"s1": {act1}, "s2": {act2}},
 	}
 
-	svc := NewRecapService(store, nil, nil, NewNoiseFilter(FilterVerbose, nil))
+	svc := NewRecapService(store, nil, nil, NewNoiseFilter(FilterVerbose, nil), nil)
 	result, err := svc.RecapBranch(context.Background(), "feature/auth")
 	if err != nil {
 		t.Fatalf("RecapBranch: %v", err)
@@ -91,7 +91,7 @@ func TestRecapBranch_AggregatesAcrossSessions(t *testing.T) {
 
 func TestRecapBranch_NoSessions(t *testing.T) {
 	store := &branchMockStore{}
-	svc := NewRecapService(store, nil, nil, NewNoiseFilter(FilterVerbose, nil))
+	svc := NewRecapService(store, nil, nil, NewNoiseFilter(FilterVerbose, nil), nil)
 
 	_, err := svc.RecapBranch(context.Background(), "feature/missing")
 	if err == nil {
@@ -117,7 +117,7 @@ func TestRecapBranch_DurationSpansAllSessions(t *testing.T) {
 		actions:  map[string][]domain.ActionRequest{},
 	}
 
-	svc := NewRecapService(store, nil, nil, nil)
+	svc := NewRecapService(store, nil, nil, nil, nil)
 	result, err := svc.RecapBranch(context.Background(), "feature/x")
 	if err != nil {
 		t.Fatalf("RecapBranch: %v", err)
@@ -139,7 +139,7 @@ func TestRecapBranch_RepresentativeSessionIsLatest(t *testing.T) {
 		actions:  map[string][]domain.ActionRequest{},
 	}
 
-	svc := NewRecapService(store, nil, nil, nil)
+	svc := NewRecapService(store, nil, nil, nil, nil)
 	result, err := svc.RecapBranch(context.Background(), "feature/y")
 	if err != nil {
 		t.Fatalf("RecapBranch: %v", err)

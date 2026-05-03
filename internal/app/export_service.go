@@ -11,13 +11,13 @@ import (
 
 // ExportService dispatches export requests to the appropriate format-specific exporter.
 type ExportService struct {
-	store     port.SessionStore
+	store     port.ReadableSessionStore
 	exporters []port.Exporter
 	filter    *NoiseFilter
 }
 
 // NewExportService creates an ExportService.
-func NewExportService(store port.SessionStore, exporters []port.Exporter, filter *NoiseFilter) *ExportService {
+func NewExportService(store port.ReadableSessionStore, exporters []port.Exporter, filter *NoiseFilter) *ExportService {
 	return &ExportService{store: store, exporters: exporters, filter: filter}
 }
 

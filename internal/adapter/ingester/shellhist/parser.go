@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vardotech/sentinel/internal/domain"
+	"github.com/vardotech/sentinel/internal/port"
 )
 
 // Parser reads shell history files and extracts commands within a time window.
@@ -65,26 +66,23 @@ func (p *Parser) ParseFrom(path string, start, end time.Time) ([]HistoryEntry, e
 
 // Ingest satisfies the Ingester interface, converting history entries to ActionRequests.
 func (p *Parser) Ingest(ctx context.Context, raw domain.RawInput) ([]domain.ActionRequest, error) {
-	var sessionStart, sessionEnd int64
-
-	switch input := raw.(type) {
+	var input domain.ShellHistoryInput
+	switch v := raw.(type) {
 	case *domain.ShellHistoryInput:
-		sessionStart = input.SessionStart
-		sessionEnd = input.SessionEnd
+		input = *v
 	case domain.ShellHistoryInput:
-		sessionStart = input.SessionStart
-		sessionEnd = input.SessionEnd
+		input = v
 	default:
-		return nil, domain.ErrInvalidInput
+		return nil, fmt.Errorf("shellhist: %w", port.ErrInputNotSupported)
 	}
 
-	start := time.Unix(sessionStart, 0)
+	start := time.Unix(input.SessionStart, 0)
 	end := time.Now()
-	if sessionEnd != 0 {
-		end = time.Unix(sessionEnd, 0)
+	if input.SessionEnd != 0 {
+		end = time.Unix(input.SessionEnd, 0)
 	}
 
-	entries, err := p.ParseWindow(ctx, start, end)
+	entries, err := p.parseForShell(ctx, start, end, input.Shell)
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +101,34 @@ func (p *Parser) Ingest(ctx context.Context, raw domain.RawInput) ([]domain.Acti
 	}
 
 	return actions, nil
+}
+
+// parseForShell tries the history file for the user's shell first, falling
+// back to the other known shell when no entries are found.
+func (p *Parser) parseForShell(ctx context.Context, start, end time.Time, shell string) ([]HistoryEntry, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("getting home dir: %w", err)
+	}
+
+	lowerShell := strings.ToLower(filepath.Base(shell))
+	zshPath := filepath.Join(home, ".zsh_history")
+	bashPath := filepath.Join(home, ".bash_history")
+
+	if strings.Contains(lowerShell, "bash") {
+		if entries, err := p.parseBashHistory(bashPath, start, end); err == nil && len(entries) > 0 {
+			return entries, nil
+		}
+		entries, _ := p.parseZshHistory(zshPath, start, end)
+		return entries, nil
+	}
+
+	// Default: zsh first (extended format has timestamps; more useful).
+	if entries, err := p.parseZshHistory(zshPath, start, end); err == nil && len(entries) > 0 {
+		return entries, nil
+	}
+	entries, _ := p.parseBashHistory(bashPath, start, end)
+	return entries, nil
 }
 
 // parseZshHistory reads zsh extended history format.

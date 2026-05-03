@@ -18,20 +18,24 @@ type HookService struct {
 	normalizer port.Normalizer
 	policy     port.PolicyEvaluator
 	ingester   *hookIngester.Normalizer
+	vcs        port.VCSReader
 }
 
 // NewHookService creates a HookService with the given dependencies.
+// vcs may be nil; git detection is skipped when it is.
 func NewHookService(
 	store port.SessionStore,
 	normalizer port.Normalizer,
 	policy port.PolicyEvaluator,
 	ingester *hookIngester.Normalizer,
+	vcs port.VCSReader,
 ) *HookService {
 	return &HookService{
 		store:      store,
 		normalizer: normalizer,
 		policy:     policy,
 		ingester:   ingester,
+		vcs:        vcs,
 	}
 }
 
@@ -39,19 +43,16 @@ func NewHookService(
 // On any internal error, it returns allow (graceful degradation) so the agent is never
 // blocked by SentinelOS failures.
 func (h *HookService) HandlePreToolUse(ctx context.Context, event domain.HookEvent) (domain.HookResponse, error) {
-	// 1. Convert event to ActionRequest via hook ingester
 	actions, err := h.ingester.Ingest(ctx, domain.HookPayloadInput{Event: event})
 	if err != nil || len(actions) == 0 {
 		return domain.HookResponse{Decision: domain.DecisionAllow}, nil
 	}
 	action := actions[0]
 
-	// 2. Classify risk
 	if h.normalizer != nil {
 		_ = h.normalizer.Normalize(ctx, &action)
 	}
 
-	// 3. Evaluate policy
 	if h.policy != nil {
 		decision, err := h.policy.Evaluate(ctx, action)
 		if err != nil {
@@ -66,25 +67,21 @@ func (h *HookService) HandlePreToolUse(ctx context.Context, event domain.HookEve
 		}
 	}
 
-	// 4. Allow (recording happens async in PostToolUse)
 	return domain.HookResponse{Decision: domain.DecisionAllow}, nil
 }
 
 // HandlePostToolUse records the result of a completed tool call.
 func (h *HookService) HandlePostToolUse(ctx context.Context, event domain.HookEvent) error {
-	// 1. Convert to ActionRequest
 	actions, err := h.ingester.Ingest(ctx, domain.HookPayloadInput{Event: event})
 	if err != nil || len(actions) == 0 {
 		return nil
 	}
 	action := actions[0]
 
-	// 2. Normalize
 	if h.normalizer != nil {
 		_ = h.normalizer.Normalize(ctx, &action)
 	}
 
-	// 3. Resolve session ID
 	sessionID := event.SessionID
 	if sessionID == "" {
 		activeID, err := h.store.GetActiveSession(ctx)
@@ -95,15 +92,12 @@ func (h *HookService) HandlePostToolUse(ctx context.Context, event domain.HookEv
 	}
 	action.SessionID = sessionID
 
-	// 4. If the session was previously ended (e.g. Copilot CLI resumed without
-	// firing sessionStart again), reopen it so it shows as active in history.
 	if sess, err := h.store.GetSession(ctx, sessionID); err == nil && sess.EndedAt != nil {
 		if reopenErr := h.store.ReopenSession(ctx, sessionID); reopenErr == nil {
 			_ = h.store.SetActiveSession(ctx, sessionID)
 		}
 	}
 
-	// 5. Record to store
 	return h.store.RecordAction(ctx, sessionID, action)
 }
 
@@ -111,19 +105,24 @@ func (h *HookService) HandlePostToolUse(ctx context.Context, event domain.HookEv
 // If the session ID already exists (e.g. claude --resume or Copilot CLI resume
 // with same PPID-scoped ID), the existing session is reopened instead.
 func (h *HookService) HandleSessionStart(ctx context.Context, event domain.HookEvent) error {
+	var branch, checkpoint string
+	if h.vcs != nil {
+		branch = h.vcs.Branch(event.CWD)
+		checkpoint = h.vcs.HEAD(event.CWD)
+	}
+
 	session := domain.Session{
 		ID:         domain.NewID(),
 		StartedAt:  time.Now(),
 		Agent:      event.AgentType,
 		Project:    event.CWD,
-		Branch:     detectBranch(event.CWD),
-		Checkpoint: getGitHEAD(event.CWD),
+		Branch:     branch,
+		Checkpoint: checkpoint,
 	}
 	if event.SessionID != "" {
 		session.ID = event.SessionID
 	}
 
-	// Session already exists — reopen if ended, then mark active.
 	if existing, err := h.store.GetSession(ctx, session.ID); err == nil {
 		if existing.EndedAt != nil {
 			if err := h.store.ReopenSession(ctx, session.ID); err != nil {

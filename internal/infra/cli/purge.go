@@ -16,7 +16,7 @@ import (
 	"github.com/vardotech/sentinel/internal/port"
 )
 
-func newPurgeCmd(cfg *config.Config, store port.SessionStore) *cobra.Command {
+func newPurgeCmd(cfg *config.Config, store port.ReadableSessionStore) *cobra.Command {
 	return &cobra.Command{
 		Use:   "purge",
 		Short: "Permanently delete all sessions and actions",

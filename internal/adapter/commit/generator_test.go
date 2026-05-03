@@ -52,8 +52,8 @@ func TestGenerate_OnlyEdits(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if !strings.HasPrefix(msg.Subject, "refactor") {
-		t.Errorf("expected refactor type, got subject: %s", msg.Subject)
+	if !strings.HasPrefix(msg.Subject, "fix") {
+		t.Errorf("expected fix type for only-edits, got subject: %s", msg.Subject)
 	}
 }
 

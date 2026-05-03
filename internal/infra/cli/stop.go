@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +17,7 @@ import (
 	"github.com/vardotech/sentinel/internal/port"
 )
 
-func newStopCmd(cfg *config.Config, store port.SessionStore) *cobra.Command {
+func newStopCmd(cfg *config.Config, store port.ReadableSessionStore) *cobra.Command {
 	return &cobra.Command{
 		Use:   "stop",
 		Short: "Stop the SentinelOS daemon",
@@ -73,13 +74,20 @@ func newStopCmd(cfg *config.Config, store port.SessionStore) *cobra.Command {
 				return nil
 			}
 
-			for _, s := range open {
-				if err := store.EndSession(ctx, s.ID); err != nil {
-					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: ending session %s: %v\n", s.ID, err)
-				}
+			// End open sessions if the store supports writes (direct bbolt access)
+			// or via REST delegation (httpstore also exposes EndSession).
+			type sessionEnder interface {
+				EndSession(ctx context.Context, id string) error
 			}
-			if len(open) > 0 {
-				_, _ = fmt.Fprintf(out, "Ended %d session(s).\n", len(open))
+			if ender, ok := store.(sessionEnder); ok {
+				for _, s := range open {
+					if err := ender.EndSession(ctx, s.ID); err != nil {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: ending session %s: %v\n", s.ID, err)
+					}
+				}
+				if len(open) > 0 {
+					_, _ = fmt.Fprintf(out, "Ended %d session(s).\n", len(open))
+				}
 			}
 
 			proc, err := os.FindProcess(pid)

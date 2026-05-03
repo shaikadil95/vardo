@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/vardotech/sentinel/internal/domain"
+	"github.com/vardotech/sentinel/internal/port"
 )
 
 // Parser implements port.Ingester for lockfile diffs.
@@ -32,7 +33,7 @@ type PackageChange struct {
 func (p *Parser) Ingest(_ context.Context, raw domain.RawInput) ([]domain.ActionRequest, error) {
 	input, ok := raw.(domain.LockfileInput)
 	if !ok {
-		return nil, fmt.Errorf("lockfile: expected LockfileInput, got %T", raw)
+		return nil, fmt.Errorf("lockfile: %w", port.ErrInputNotSupported)
 	}
 
 	var changes []PackageChange

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vardotech/sentinel/internal/domain"
+	"github.com/vardotech/sentinel/internal/port"
 )
 
 // FileStatus represents the modification type of a file in a diff.
@@ -45,7 +46,7 @@ func New() *Analyzer {
 func (a *Analyzer) Ingest(_ context.Context, raw domain.RawInput) ([]domain.ActionRequest, error) {
 	input, ok := raw.(domain.GitDiffInput)
 	if !ok {
-		return nil, fmt.Errorf("gitdiff: expected GitDiffInput, got %T", raw)
+		return nil, fmt.Errorf("gitdiff: %w", port.ErrInputNotSupported)
 	}
 
 	changes, err := parseDiff(input.DiffText)

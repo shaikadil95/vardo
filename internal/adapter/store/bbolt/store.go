@@ -100,10 +100,21 @@ func (s *Store) GetSession(_ context.Context, id string) (domain.Session, error)
 		if data == nil {
 			return domain.ErrSessionNotFound
 		}
-		// Copy data out of the transaction
 		buf := make([]byte, len(data))
 		copy(buf, data)
-		return json.Unmarshal(buf, &session)
+		if err := json.Unmarshal(buf, &session); err != nil {
+			return err
+		}
+		// Compute live stats for active sessions so callers always see
+		// current counts (EndSession writes final stats, but in-progress
+		// sessions never reach that path).
+		if session.EndedAt == nil {
+			ab := tx.Bucket(bucketActions)
+			if actionBucket := ab.Bucket([]byte(id)); actionBucket != nil {
+				session.Stats = computeStats(actionBucket)
+			}
+		}
+		return nil
 	})
 
 	return session, err

@@ -227,9 +227,9 @@ func determineType(s actionStats) string {
 		return "feat"
 	}
 
-	// Only edits.
+	// Only edits — most likely a bug fix or improvement.
 	if s.filesModified > 0 && s.filesCreated == 0 && s.filesDeleted == 0 {
-		return "refactor"
+		return "fix"
 	}
 
 	// Predominantly deletions.
@@ -295,6 +295,11 @@ func generateSummary(commitType string, s actionStats) string {
 		return fmt.Sprintf("run %d test commands", len(s.commands))
 	case "docs":
 		return fmt.Sprintf("update %d documentation files", s.filesCreated+s.filesModified)
+	case "fix":
+		if s.filesModified == 1 {
+			return "fix 1 file"
+		}
+		return fmt.Sprintf("fix %d files", s.filesModified)
 	case "refactor":
 		if dirCount > 1 {
 			return fmt.Sprintf("refactor %d files across %d directories", s.filesModified+s.filesDeleted, dirCount)

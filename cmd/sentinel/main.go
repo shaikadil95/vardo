@@ -19,6 +19,7 @@ import (
 	"github.com/vardotech/sentinel/internal/adapter/policy/noop"
 	"github.com/vardotech/sentinel/internal/adapter/store/bbolt"
 	"github.com/vardotech/sentinel/internal/adapter/store/httpstore"
+	"github.com/vardotech/sentinel/internal/adapter/vcs/gitexec"
 	"github.com/vardotech/sentinel/internal/app"
 	"github.com/vardotech/sentinel/internal/domain"
 	"github.com/vardotech/sentinel/internal/infra/cli"
@@ -34,15 +35,18 @@ func main() {
 		cfg = config.Default()
 	}
 
-	// Ensure data directory exists.
 	if err := config.EnsureDataDir(cfg); err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "error: creating data dir: %v\n", err)
 		os.Exit(1)
 	}
 
-	// Open bbolt store. If locked (daemon is running), fall back to HTTP store.
-	var store port.SessionStore
+	// Open bbolt store. If locked (daemon is running), fall back to HTTP store
+	// for read-only access. Write operations are only available via boltStore.
+	var readStore port.ReadableSessionStore
+	var writeStore port.SessionStore
 	var storeCloser func() error
+
+	vcs := gitexec.New()
 
 	boltStore, err := bbolt.New(cfg.DatabasePath())
 	if err != nil {
@@ -50,19 +54,18 @@ func main() {
 			_, _ = fmt.Fprintf(os.Stderr, "error: cannot open store: %v\n", err)
 			os.Exit(1)
 		}
-		// Daemon holds the lock — use HTTP-backed store for read operations.
+		// Daemon holds the lock — use HTTP-backed store for reads only.
 		baseURL := fmt.Sprintf("http://localhost:%d", cfg.Hooks.Port)
-		store = httpstore.New(baseURL)
+		readStore = httpstore.New(baseURL)
 		storeCloser = func() error { return nil }
 		_, _ = fmt.Fprintf(os.Stderr, "note: using daemon API (store locked by sentinel serve)\n")
 	} else {
-		store = boltStore
+		readStore = boltStore
+		writeStore = boltStore
 		storeCloser = boltStore.Close
 	}
 	defer func() { _ = storeCloser() }()
 
-	// closeStoreOnce wraps storeCloser so it is idempotent; 'sentinel start'
-	// calls this before launching the daemon to release the bbolt write lock.
 	var closeOnce sync.Once
 	closeStoreOnce := func() error {
 		var closeErr error
@@ -70,38 +73,39 @@ func main() {
 		return closeErr
 	}
 
-	// Core services.
-	sessionSvc := app.NewSessionService(store)
+	// Core services — SessionService and HookService require write access.
+	// They are only wired when boltStore is directly available.
+	var sessionSvc *app.SessionService
+	if writeStore != nil {
+		sessionSvc = app.NewSessionService(writeStore, vcs)
+	}
+
 	normalizer := risk.New()
 	noiseFilter := app.NewNoiseFilter(app.FilterLevel(cfg.Recap.NoiseFilter), cfg.Recap.ExcludePatterns)
 
-	// Ingesters.
 	ingesters := []port.Ingester{
 		gitdiff.New(),
 		lockfile.New(),
 		shellhist.New(),
 	}
 
-	recapSvc := app.NewRecapService(store, normalizer, ingesters, noiseFilter)
+	recapSvc := app.NewRecapService(readStore, normalizer, ingesters, noiseFilter, vcs)
 
-	// Export engine.
 	exporters := []port.Exporter{
 		mdExporter.New(),
 		bashExporter.New(),
 		jsonExporter.New(),
 	}
-	exportSvc := app.NewExportService(store, exporters, noiseFilter)
+	exportSvc := app.NewExportService(readStore, exporters, noiseFilter)
 
-	// Commit message generator.
 	commitGen := commitAdapter.New()
 
-	// Server factory (only functional when we have direct store access).
+	// Server factory — only functional when we have direct store access.
 	var serverFactory func() *server.Server
 	if boltStore != nil {
-		// Hook pipeline: normalizer → risk classifier → policy → recorder.
 		hookNorm := hookIngester.New()
 		policy := noop.New()
-		hookSvc := app.NewHookService(store, normalizer, policy, hookNorm)
+		hookSvc := app.NewHookService(writeStore, normalizer, policy, hookNorm, vcs)
 
 		serverFactory = func() *server.Server {
 			return server.New(server.Config{
@@ -124,7 +128,8 @@ func main() {
 		RecapService:   recapSvc,
 		ExportService:  exportSvc,
 		CommitGen:      commitGen,
-		Store:          store,
+		Store:          readStore,
+		WriteStore:     writeStore,
 		Config:         &cfg,
 		ServerFactory:  serverFactory,
 		CloseStore:     closeStoreOnce,

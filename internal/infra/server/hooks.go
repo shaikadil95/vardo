@@ -14,7 +14,7 @@ import (
 // the response in the agent-specific wire format.
 // Always returns HTTP 200 — non-2xx is treated as an error by agents.
 func (s *Server) handlePreToolUse(w http.ResponseWriter, r *http.Request) {
-	event, agentType, err := s.decodeHookEvent(r)
+	event, agentType, err := s.decodeHookEvent(w, r)
 	if err != nil {
 		log.Printf("[HOOK] pre-tool-use: decode error: %v", err)
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -46,7 +46,7 @@ func (s *Server) handlePreToolUse(w http.ResponseWriter, r *http.Request) {
 
 // handlePostToolUse records completed tool calls. Always returns 200.
 func (s *Server) handlePostToolUse(w http.ResponseWriter, r *http.Request) {
-	event, agentType, err := s.decodeHookEvent(r)
+	event, agentType, err := s.decodeHookEvent(w, r)
 	if err != nil {
 		log.Printf("[HOOK] post-tool-use: decode error: %v", err)
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -75,7 +75,7 @@ func (s *Server) handlePostToolUse(w http.ResponseWriter, r *http.Request) {
 
 // handleSessionStart records a new agent session. Always returns 200.
 func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
-	event, agentType, err := s.decodeHookEvent(r)
+	event, agentType, err := s.decodeHookEvent(w, r)
 	if err != nil {
 		log.Printf("[HOOK] session-start: decode error: %v", err)
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -102,7 +102,7 @@ func (s *Server) handleSessionStart(w http.ResponseWriter, r *http.Request) {
 
 // handleSessionEnd finalizes an agent session. Always returns 200.
 func (s *Server) handleSessionEnd(w http.ResponseWriter, r *http.Request) {
-	event, agentType, err := s.decodeHookEvent(r)
+	event, agentType, err := s.decodeHookEvent(w, r)
 	if err != nil {
 		log.Printf("[HOOK] session-end: decode error: %v", err)
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -144,7 +144,8 @@ func (s *Server) broadcastEvent(eventType string, payload map[string]any) {
 //   - "hook_event_name" (snake_case) → Claude Code
 //   - "toolName" / "hookEventName" / "sessionId" (camelCase) → Copilot CLI
 //   - otherwise → unknown
-func (s *Server) decodeHookEvent(r *http.Request) (domain.HookEvent, string, error) {
+func (s *Server) decodeHookEvent(w http.ResponseWriter, r *http.Request) (domain.HookEvent, string, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<20) // 4 MiB cap per hook payload
 	var raw map[string]json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 		return domain.HookEvent{}, domain.AgentUnknown, err

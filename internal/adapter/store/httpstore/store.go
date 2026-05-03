@@ -1,6 +1,7 @@
-// Package httpstore implements port.SessionStore by delegating to the
+// Package httpstore implements port.ReadableSessionStore by delegating to the
 // SentinelOS REST API. Used as a fallback when the bbolt store is locked
-// by the daemon process.
+// by the daemon process. Write operations are intentionally not available —
+// callers must use the daemon's own store for writes.
 package httpstore
 
 import (
@@ -11,9 +12,12 @@ import (
 	"time"
 
 	"github.com/vardotech/sentinel/internal/domain"
+	"github.com/vardotech/sentinel/internal/port"
 )
 
-// Store implements port.SessionStore via the daemon's REST API.
+var _ port.ReadableSessionStore = (*Store)(nil)
+
+// Store implements port.ReadableSessionStore via the daemon's REST API.
 type Store struct {
 	baseURL string
 	client  *http.Client
@@ -161,34 +165,6 @@ func (s *Store) GetActiveSession(ctx context.Context) (string, error) {
 func (s *Store) EndSession(ctx context.Context, id string) error {
 	_, err := s.post(ctx, "/api/v1/sessions/"+id+"/end")
 	return err
-}
-
-func (s *Store) ReopenSession(_ context.Context, _ string) error {
-	return fmt.Errorf("cannot reopen sessions via REST API (daemon manages writes)")
-}
-
-func (s *Store) CreateSession(_ context.Context, _ domain.Session) error {
-	return fmt.Errorf("cannot create sessions via REST API (daemon manages writes)")
-}
-
-func (s *Store) RecordAction(_ context.Context, _ string, _ domain.ActionRequest) error {
-	return fmt.Errorf("cannot record actions via REST API (daemon manages writes)")
-}
-
-func (s *Store) DeleteSession(_ context.Context, _ string) error {
-	return fmt.Errorf("cannot delete sessions via REST API (daemon manages writes)")
-}
-
-func (s *Store) PruneBefore(_ context.Context, _ time.Time) (int, error) {
-	return 0, fmt.Errorf("cannot prune via REST API (daemon manages writes)")
-}
-
-func (s *Store) SetActiveSession(_ context.Context, _ string) error {
-	return fmt.Errorf("cannot set active session via REST API (daemon manages writes)")
-}
-
-func (s *Store) ClearActiveSession(_ context.Context) error {
-	return fmt.Errorf("cannot clear active session via REST API (daemon manages writes)")
 }
 
 // Close is a no-op for the HTTP store.

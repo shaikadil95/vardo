@@ -110,9 +110,14 @@ type Dependencies struct {
 	RecapService   *app.RecapService
 	ExportService  *app.ExportService
 	CommitGen      port.CommitMessageGenerator
-	Store          port.SessionStore
-	Config         *config.Config
-	ServerFactory  func() *server.Server
+	// Store is the readable store — available in all modes (direct bbolt or
+	// httpstore daemon fallback). CLI commands that only read should use this.
+	Store port.ReadableSessionStore
+	// WriteStore is non-nil only when bbolt is directly accessible (daemon not
+	// running). Commands that perform writes (stop) use this.
+	WriteStore    port.SessionStore
+	Config        *config.Config
+	ServerFactory func() *server.Server
 	// CloseStore releases the underlying store (e.g. bbolt) so the daemon
 	// process can acquire the write lock. Called by 'sentinel start' before
 	// launching the daemon. It is safe to call multiple times.

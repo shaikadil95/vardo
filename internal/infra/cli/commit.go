@@ -12,7 +12,7 @@ import (
 	"github.com/vardotech/sentinel/internal/port"
 )
 
-func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen port.CommitMessageGenerator) *cobra.Command {
+func newCommitCmd(sessionSvc *app.SessionService, store port.ReadableSessionStore, gen port.CommitMessageGenerator) *cobra.Command {
 	var apply bool
 	var clipboard bool
 	var sessionFlag string
