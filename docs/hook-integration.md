@@ -19,10 +19,14 @@ How SentinelOS integrates with AI agent hook systems to capture actions in real 
 
 ## Overview
 
-When `sentinel serve` is running, AI agents call SentinelOS over HTTP at every tool-use boundary. SentinelOS processes the event and — for `PreToolUse` — responds with an allow or deny decision. This all happens synchronously: the agent is blocked waiting for the response, so the `PreToolUse` handler is designed to respond in under 5ms.
+When the sentinel daemon is running, AI agents call SentinelOS over HTTP at every tool-use boundary. The daemon is **started automatically** by the SessionStart hook script — you never need to run `sentinel serve` manually.
 
 ```
 Agent                        SentinelOS Daemon
+  │                               │
+  │── SessionStart (bash script) ▶│  0. script starts daemon on-demand if not running
+  │                               │  1. decode + create session record
+  │◀── { continue: true } ────── │     (Claude only: additionalContext with branch info)
   │                               │
   │── PreToolUse POST ──────────▶ │  1. decode + detect agent type
   │                               │  2. normalize → ActionRequest
@@ -58,41 +62,47 @@ After detection, the payload is normalized into a single canonical `HookEvent` s
 
 ### Hook Configuration
 
-`sentinel init` writes (or merges into) `.claude/settings.json`:
+`sentinel init` writes (or merges into) `.claude/settings.json` and creates two bash scripts in `.claude/hooks/scripts/`:
 
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      {
-        "type": "http",
-        "url": "http://localhost:7437/hooks/pre-tool-use",
-        "timeout": 5000
-      }
+      { "matcher": "", "hooks": [{ "type": "http", "url": "http://localhost:7437/hooks/pre-tool-use", "timeout": 5 }] }
     ],
     "PostToolUse": [
-      {
-        "type": "http",
-        "url": "http://localhost:7437/hooks/post-tool-use",
-        "timeout": 5000
-      }
+      { "matcher": "", "hooks": [{ "type": "http", "url": "http://localhost:7437/hooks/post-tool-use", "timeout": 5 }] }
     ],
     "SessionStart": [
-      {
-        "type": "command",
-        "command": "curl -s -X POST http://localhost:7437/hooks/session-start -H 'Content-Type: application/json' -d '{\"session_id\": \"$SESSION_ID\"}'",
-        "timeout": 3000
-      }
+      { "matcher": "", "hooks": [{ "type": "command", "command": "bash .claude/hooks/scripts/sentinel-session-start.sh", "timeout": 15 }] }
     ],
     "SessionEnd": [
-      {
-        "type": "command",
-        "command": "curl -s -X POST http://localhost:7437/hooks/session-end -H 'Content-Type: application/json' -d '{\"session_id\": \"$SESSION_ID\"}'",
-        "timeout": 3000
-      }
+      { "matcher": "", "hooks": [{ "type": "command", "command": "bash .claude/hooks/scripts/sentinel-session-end.sh", "timeout": 5 }] }
     ]
   }
 }
+```
+
+Timeouts are in **seconds** (not milliseconds). HTTP hooks (PreToolUse/PostToolUse) use 5 s; SessionStart uses 15 s to cover daemon cold-start time.
+
+**Why command hooks for SessionStart/End?** Two reasons:
+1. The script handles **on-demand daemon startup** — if the daemon isn't running, it runs `nohup sentinel serve` and polls `/health` before proceeding.
+2. Command hooks can write to stdout, allowing the SessionStart script to return `additionalContext` (the current git branch) directly into Claude's conversation context.
+
+**`.claude/hooks/scripts/sentinel-session-start.sh`** (key behavior):
+```bash
+# 1. Start daemon on-demand if not running
+if ! curl -sf "http://localhost:7437/health" >/dev/null 2>&1; then
+  nohup "$SENTINEL_BIN" serve >"$HOME/.sentinel/daemon.log" 2>&1 &
+  # poll /health up to 10 s ...
+fi
+
+# 2. Forward hook payload to daemon
+echo "$PAYLOAD" | curl -sf -X POST "http://localhost:7437/hooks/session-start" ...
+
+# 3. Inject branch into Claude's context
+BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Sentinel recording active | branch: $BRANCH\"}}"
 ```
 
 ### Incoming Request Format (Claude Code → SentinelOS)
@@ -181,39 +191,66 @@ MCP tool names (e.g., `mcp__filesystem__write`) have their prefix stripped. `mcp
 {
   "version": 1,
   "hooks": {
-    "preToolUse": { "command": ".github/hooks/scripts/sentinel-pre-tool-use.sh" },
-    "postToolUse": { "command": ".github/hooks/scripts/sentinel-post-tool-use.sh" },
-    "sessionStart": { "command": ".github/hooks/scripts/sentinel-session-start.sh" },
-    "sessionEnd": { "command": ".github/hooks/scripts/sentinel-session-end.sh" }
+    "preToolUse":   [{ "type": "command", "bash": ".github/hooks/scripts/sentinel-pre-tool-use.sh",  "timeoutSec": 5  }],
+    "postToolUse":  [{ "type": "command", "bash": ".github/hooks/scripts/sentinel-post-tool-use.sh", "timeoutSec": 5  }],
+    "sessionStart": [{ "type": "command", "bash": ".github/hooks/scripts/sentinel-session-start.sh", "timeoutSec": 30 }],
+    "sessionEnd":   [{ "type": "command", "bash": ".github/hooks/scripts/sentinel-session-end.sh",   "timeoutSec": 5  }]
   }
 }
 ```
 
+`sessionStart` has a 30-second timeout to cover daemon cold-start time (typical: 2–5 s).
+
 **2. Shell scripts** (one per hook, executable `0755`):
+
+`sentinel-session-start.sh` (core logic):
 ```bash
 #!/usr/bin/env bash
-# SentinelOS hook forwarder — pre-tool-use
-set -euo pipefail
+# 1. Start daemon on-demand if not running
+if ! curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1; then
+  nohup "$SENTINEL_BIN" serve >"$HOME/.sentinel/daemon.log" 2>&1 &
+  # poll /health up to 10 s ...
+fi
+
+# 2. Generate $PPID-scoped session ID for concurrent-session isolation
+SESSION_ID=$(uuidgen)
+echo "$SESSION_ID" > "/tmp/sentinel-${PPID}.session"
+
+# 3. Inject session ID into payload and forward to daemon
 PAYLOAD=$(cat)
+echo "$PAYLOAD" | jq --arg sid "$SESSION_ID" '. + {sessionId: $sid}' \
+  | curl -s -X POST "http://localhost:7437/hooks/session-start" ...
+```
+
+`sentinel-pre-tool-use.sh` (allow fallback if daemon unreachable):
+```bash
+#!/usr/bin/env bash
+SESSION_ID=$(cat "/tmp/sentinel-${PPID}.session" 2>/dev/null)
+PAYLOAD=$(cat)
+# inject session ID, forward to daemon
 curl -s -X POST "http://localhost:7437/hooks/pre-tool-use" \
   -H "Content-Type: application/json" \
   -d "$PAYLOAD" 2>/dev/null || echo '{"permissionDecision":"allow"}'
 ```
 
-The `|| echo '{"permissionDecision":"allow"}'` fallback means **if the daemon is not running, the agent always proceeds** — Sentinel is never a hard dependency on agent operation.
+The `|| echo '{"permissionDecision":"allow"}'` fallback means **if the daemon is unreachable, the agent always proceeds** — SentinelOS is never a hard dependency on agent operation.
 
 ### Incoming Request Format (Copilot CLI → SentinelOS)
 
-Copilot CLI uses camelCase field names:
+Copilot CLI uses camelCase field names. Notably, `toolArgs` is a **JSON-encoded string** (not an object), and `timestamp` is **Unix milliseconds** (integer, not ISO-8601):
 
 ```json
 {
   "toolName": "create",
-  "toolInput": { "filePath": "src/server.ts", "content": "..." },
+  "toolArgs": "{\"filePath\":\"src/server.ts\",\"content\":\"...\"}",
+  "toolResult": { "resultType": "success", "textResultForLlm": "File written" },
   "sessionId": "copilot-session-xyz",
-  "agentId": "copilot-cli"
+  "agentId": "copilot-cli",
+  "timestamp": 1704614600000
 }
 ```
+
+SentinelOS double-unmarshals `toolArgs` (string → JSON → map) and converts the Unix millisecond timestamp to `time.Time` before normalizing into the canonical `HookEvent`.
 
 ### Response Format (SentinelOS → Copilot CLI)
 
@@ -256,7 +293,9 @@ SentinelOS is designed to **never block your agent**. Every hook endpoint:
 
 ### Hook Timeout
 
-Claude Code waits up to 5000ms (configured in `settings.json`). The `PreToolUse` handler is designed to complete in under 5ms for the policy path (normalizer + noop evaluator). Future rule-based policy may require careful timeout management.
+Claude Code HTTP hooks (PreToolUse/PostToolUse) wait up to 5 s. The `PreToolUse` handler is designed to complete in under 5 ms for the policy path (normalizer + noop evaluator).
+
+SessionStart uses a 15-second timeout (Claude Code) / 30-second timeout (Copilot CLI) to cover daemon cold-start time. Typical cold start is 2–5 seconds.
 
 ### Error Logging
 

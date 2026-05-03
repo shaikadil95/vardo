@@ -45,10 +45,23 @@ domain → port → app → adapter → infra
 - **`internal/infra/`** — I/O boundary:
   - `server/` — Go 1.22+ `net/http` HTTP daemon. `hooks.go` receives `POST /hooks/*` from agents; `api.go` serves `GET|POST /api/v1/*`; `sse.go` streams real-time events to IDE extensions.
   - `cli/` — Cobra commands (`start`, `end`, `recap`, `serve`, `stop`, `restart`, `init`, `export`, `commit`, `history`). `start` auto-launches the daemon if not running (polls `/health`), then creates a session via `POST /api/v1/sessions`. `stop`/`restart` manage the daemon lifecycle via PID file + SIGTERM.
+  - `init_cmd.go` — `sentinel init` writes Claude Code hook config (`.claude/settings.json` + bash scripts in `.claude/hooks/scripts/`) and Copilot CLI config (`.github/hooks/sentinel.json` + bash scripts). **The SessionStart hook scripts auto-start the daemon on-demand** — developers never need to run `sentinel serve` manually.
   - `config/` — TOML config via koanf with defaults.
   - `detector/` — detects which agent/IDE is running (Claude Code, Copilot CLI, VS Code, Cursor).
 - **`internal/ui/`** — terminal rendering with lipgloss (color palette, recap view).
 - **`cmd/sentinel/main.go`** — entry point; wires all dependencies via manual injection. If bbolt is locked (daemon running), falls back to `httpstore` for read-only REST access.
+
+## Hook Auto-Session Design
+
+`sentinel init` generates hook scripts that make the daemon and session lifecycle fully automatic:
+
+- **Claude Code** (`SessionStart` → `type: command`, 15 s timeout):
+  - Script at `.claude/hooks/scripts/sentinel-session-start.sh` checks `/health`, starts `sentinel serve` via `nohup` if not running, polls up to 10 s, forwards the hook payload, then writes `additionalContext` (branch name) to stdout → injected into Claude's context.
+  - `toolArgs` wire format: object in payload → `tool_input` in canonical `HookEvent`. Timeout in `settings.json` is **seconds**, not milliseconds.
+
+- **Copilot CLI** (`sessionStart` → `type: command`, 30 s timeout):
+  - Script at `.github/hooks/scripts/sentinel-session-start.sh` generates a `$PPID`-scoped UUID session ID, writes it to `/tmp/sentinel-${PPID}.session`, starts the daemon on-demand, then injects `sessionId` into the payload (using `jq` if available, `sed` fallback).
+  - `toolArgs` wire format: **JSON-encoded string** (not object) — `applyCopilotFields` double-unmarshals. `timestamp` is **Unix milliseconds** (integer) — stripped from payload before struct decode to avoid `time.Time.UnmarshalJSON` error, then converted via `time.UnixMilli(ms)`.
 
 ## Branch-level Session Grouping
 

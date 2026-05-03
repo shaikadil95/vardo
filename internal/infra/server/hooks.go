@@ -188,11 +188,20 @@ func (s *Server) decodeHookEvent(r *http.Request) (domain.HookEvent, string, err
 }
 
 // detectAgent inspects raw JSON keys to determine the source agent.
+//
+// Heuristics:
+//   - "hook_event_name" (snake_case) → Claude Code
+//   - "toolName" (camelCase) → Copilot CLI tool event
+//   - "hookEventName" (camelCase) → Copilot CLI session lifecycle event
+//     (session-start/end payloads don't carry toolName)
 func detectAgent(raw map[string]json.RawMessage) string {
 	if _, ok := raw["hook_event_name"]; ok {
 		return domain.AgentClaudeCode
 	}
 	if _, ok := raw["toolName"]; ok {
+		return domain.AgentCopilotCLI
+	}
+	if _, ok := raw["hookEventName"]; ok {
 		return domain.AgentCopilotCLI
 	}
 	return domain.AgentUnknown

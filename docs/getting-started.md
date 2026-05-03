@@ -76,76 +76,66 @@ Detected agents:
 
 `sentinel init` is **idempotent** — running it again will output "already configured" and skip if the hooks are already in place. It also **preserves existing keys** in config files — it only writes the `"hooks"` section, never wiping other settings.
 
-**What gets written for Claude Code** (`.claude/settings.json`):
+**What gets written for Claude Code** — `.claude/settings.json` (merges with existing):
 ```json
 {
   "hooks": {
     "PreToolUse": [
-      { "matcher": "", "hooks": [{ "type": "http", "url": "http://localhost:7437/hooks/pre-tool-use", "timeout": 5000 }] }
+      { "matcher": "", "hooks": [{ "type": "http", "url": "http://localhost:7437/hooks/pre-tool-use", "timeout": 5 }] }
     ],
     "PostToolUse": [
-      { "matcher": "", "hooks": [{ "type": "http", "url": "http://localhost:7437/hooks/post-tool-use", "timeout": 5000 }] }
+      { "matcher": "", "hooks": [{ "type": "http", "url": "http://localhost:7437/hooks/post-tool-use", "timeout": 5 }] }
     ],
     "SessionStart": [
-      { "matcher": "", "hooks": [{ "type": "command", "command": "curl -s -X POST http://localhost:7437/hooks/session-start -H 'Content-Type: application/json' -d '{\"session_id\": \"$CLAUDE_SESSION_ID\"}'", "timeout": 3000 }] }
+      { "matcher": "", "hooks": [{ "type": "command", "command": "bash .claude/hooks/scripts/sentinel-session-start.sh", "timeout": 15 }] }
     ],
     "SessionEnd": [
-      { "matcher": "", "hooks": [{ "type": "command", "command": "curl -s -X POST http://localhost:7437/hooks/session-end -H 'Content-Type: application/json' -d '{\"session_id\": \"$CLAUDE_SESSION_ID\"}'", "timeout": 3000 }] }
+      { "matcher": "", "hooks": [{ "type": "command", "command": "bash .claude/hooks/scripts/sentinel-session-end.sh", "timeout": 5 }] }
     ]
   }
 }
 ```
 
-**What gets written for Copilot CLI** (`.github/hooks/sentinel.json` + 4 shell scripts):
-- `.github/hooks/sentinel.json` — config pointing to the scripts
-- `.github/hooks/scripts/sentinel-pre-tool-use.sh` — reads stdin, forwards to daemon via `curl`, falls back to `allow` if daemon is down
-- `.github/hooks/scripts/sentinel-post-tool-use.sh`
-- `.github/hooks/scripts/sentinel-session-start.sh`
-- `.github/hooks/scripts/sentinel-session-end.sh`
+And two bash scripts at `.claude/hooks/scripts/`:
+- `sentinel-session-start.sh` — starts the daemon on-demand if not running, registers the session, then injects `additionalContext` with the current branch name into Claude's conversation
+- `sentinel-session-end.sh` — forwards the session-end event to the daemon
+
+**What gets written for Copilot CLI** — `.github/hooks/sentinel.json` + 4 shell scripts:
+```json
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse":   [{ "type": "command", "bash": ".github/hooks/scripts/sentinel-pre-tool-use.sh", "timeoutSec": 5 }],
+    "postToolUse":  [{ "type": "command", "bash": ".github/hooks/scripts/sentinel-post-tool-use.sh", "timeoutSec": 5 }],
+    "sessionStart": [{ "type": "command", "bash": ".github/hooks/scripts/sentinel-session-start.sh", "timeoutSec": 30 }],
+    "sessionEnd":   [{ "type": "command", "bash": ".github/hooks/scripts/sentinel-session-end.sh", "timeoutSec": 5 }]
+  }
+}
+```
+
+- `.github/hooks/scripts/sentinel-session-start.sh` — generates a `$PPID`-scoped UUID session ID (for concurrent-session isolation), starts the daemon on-demand, forwards the hook payload
+- `.github/hooks/scripts/sentinel-session-end.sh` — reads session ID from the temp file, cleans it up, forwards to daemon
+- `.github/hooks/scripts/sentinel-pre-tool-use.sh` / `sentinel-post-tool-use.sh` — read session ID, forward to daemon; fall back to `allow` if daemon is unreachable
 
 The generated configs are **committable** — your whole team gets hook integration on `git clone`.
 
-### Step 2 — Start a Session
+### Step 2 — Use Your AI Agent (No Manual Start Required)
+
+After `sentinel init`, **just open your AI agent and start working.** The SessionStart hook fires automatically when the agent starts and the script handles everything:
+
+1. Checks if the sentinel daemon is running
+2. **If not**, launches `sentinel serve` as a detached background process and polls `/health` until ready (up to 10 s)
+3. Registers the new session with the daemon
+4. *(Claude Code only)* Injects the current git branch into Claude's context as `additionalContext` — you'll see it at the top of Claude's first response
+
+You should never need to run `sentinel serve` or `sentinel start` manually. If you prefer manual control, both commands still work:
 
 ```bash
-sentinel start
+sentinel serve   # start daemon in foreground (advanced)
+sentinel start   # create a session manually (bypasses hook auto-start)
 ```
 
-That's it. `sentinel start` does everything automatically:
-
-1. **Checks the PID file** — is the daemon already running?
-2. **If not**, launches `sentinel serve` as a detached background process (logs go to `~/.local/share/sentinel/daemon.log`) and polls `/health` until the daemon is ready (up to 5 seconds).
-3. **Calls `POST /api/v1/sessions`** on the daemon — the daemon detects your project root and git HEAD checkpoint, creates the session, and returns the session ID.
-4. **Prints session info and exits** — your terminal is free for normal work immediately.
-
-Example output:
-```
-Daemon starting (logs: ~/.local/share/sentinel/daemon.log)
-Daemon ready on port 7437
-
-Session started: 01JSTK3M7N2P4Q6R8S0T1V2W3X
-  Project:    /Users/you/myproject
-  Agent:      claude
-  Checkpoint: a1b2c3d4
-  Daemon:     http://localhost:7437
-```
-
-If the daemon was already running from a previous `sentinel start`, the output skips straight to the session line:
-```
-Daemon already running on port 7437
-
-Session started: 01JSTK3M7N2P4Q6R8S0T1V2W3X
-  ...
-```
-
-{: .note }
-`sentinel serve` still exists for advanced use-cases where you want the daemon running in the foreground (e.g., watching logs live). But for everyday use, `sentinel start` handles everything.
-
-### Step 4 — Use Your AI Agent
-
-Work with your AI agent normally. The daemon intercepts every tool call via the hook endpoints. For `PreToolUse`, it responds within milliseconds so the agent is never blocked. For `PostToolUse`, it records the completed action to the database.
-
-### Step 5 — See What Happened
+### Step 3 — See What Happened
 
 ```bash
 sentinel recap
@@ -179,7 +169,7 @@ Session
 [C]opy  [G]enerate commit  [E]xport  [Q]uit
 ```
 
-### Step 6 — Export and Commit
+### Step 4 — Export and Commit
 
 ```bash
 # Generate a Fix Recipe (Markdown)
@@ -200,7 +190,7 @@ feat(server): add 5 new files, modify 3 files
 [sentinel:01JSTK3M7N2P4Q6R8S0T1V2W3X]
 ```
 
-### Step 7 — End the Session
+### Step 5 — End the Session
 
 ```bash
 sentinel end
@@ -218,16 +208,16 @@ This finalizes the session stats in the database and clears the active session p
 
 ### Daemon Management
 
-The daemon started by `sentinel start` keeps running across multiple sessions. To manage its lifecycle:
+The daemon started by the SessionStart hook keeps running across multiple sessions. To manage its lifecycle:
 
 ```bash
 sentinel stop      # Send SIGTERM and wait for graceful shutdown
 sentinel restart   # Stop the running daemon and start a fresh one
 ```
 
-You can also view daemon output by tailing the log file:
+You can view daemon output by tailing the log file:
 ```bash
-tail -f ~/.local/share/sentinel/daemon.log
+tail -f ~/.sentinel/daemon.log
 ```
 
 ---

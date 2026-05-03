@@ -438,6 +438,79 @@ func TestSessionEnd(t *testing.T) {
 	}
 }
 
+// TestCopilotCLI_SessionStart verifies that session-start payloads from Copilot CLI
+// (no "toolName", camelCase "hookEventName", ms integer timestamp) are correctly detected
+// as Copilot CLI and processed without a Time.UnmarshalJSON error.
+func TestCopilotCLI_SessionStart(t *testing.T) {
+	var capturedEvent domain.HookEvent
+	h := &mockHandler{
+		sessionStartFn: func(_ context.Context, event domain.HookEvent) error {
+			capturedEvent = event
+			return nil
+		},
+	}
+	srv := newTestServer(h)
+
+	tsMs := int64(1746230000000)
+	payload := map[string]any{
+		"hookEventName": "SessionStart",
+		"sessionId":     "cop-session-start-001",
+		"timestamp":     tsMs,
+	}
+
+	rr := doRequest(t, srv, http.MethodPost, "/hooks/session-start", payload)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+	body := decodeBody(t, rr)
+	if body["status"] == "error" {
+		t.Fatalf("got error response: %v", body["error"])
+	}
+	if capturedEvent.SessionID != "cop-session-start-001" {
+		t.Errorf("sessionId = %q, want %q", capturedEvent.SessionID, "cop-session-start-001")
+	}
+	wantSec := tsMs / 1000
+	if got := capturedEvent.Timestamp.Unix(); got != wantSec {
+		t.Errorf("timestamp unix = %d, want %d", got, wantSec)
+	}
+}
+
+// TestCopilotCLI_SessionEnd verifies that session-end payloads from Copilot CLI
+// are detected as Copilot CLI and that the ms timestamp is handled correctly.
+func TestCopilotCLI_SessionEnd(t *testing.T) {
+	var capturedEvent domain.HookEvent
+	h := &mockHandler{
+		sessionEndFn: func(_ context.Context, event domain.HookEvent) error {
+			capturedEvent = event
+			return nil
+		},
+	}
+	srv := newTestServer(h)
+
+	tsMs := int64(1746230005000)
+	payload := map[string]any{
+		"hookEventName": "SessionEnd",
+		"sessionId":     "cop-session-end-001",
+		"timestamp":     tsMs,
+	}
+
+	rr := doRequest(t, srv, http.MethodPost, "/hooks/session-end", payload)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+	body := decodeBody(t, rr)
+	if body["status"] == "error" {
+		t.Fatalf("got error response: %v", body["error"])
+	}
+	if capturedEvent.SessionID != "cop-session-end-001" {
+		t.Errorf("sessionId = %q, want %q", capturedEvent.SessionID, "cop-session-end-001")
+	}
+	wantSec := tsMs / 1000
+	if got := capturedEvent.Timestamp.Unix(); got != wantSec {
+		t.Errorf("timestamp unix = %d, want %d", got, wantSec)
+	}
+}
+
 func TestInvalidJSON(t *testing.T) {
 	srv := newTestServer(&mockHandler{})
 

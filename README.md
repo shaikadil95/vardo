@@ -23,23 +23,19 @@ SentinelOS makes AI agent work **visible, safe, and reproducible**. It ships as 
 make build
 ./bin/sentinel --version
 
-# Initialize hooks for your AI agent
+# Initialize hooks for your AI agent (one-time per project)
 sentinel init                  # detects Claude Code / Copilot CLI, writes hook configs
 
-# Start the daemon
-sentinel serve                 # starts on localhost:7437
-
-# Start a session, run your AI agent, then recap
-sentinel start
+# That's it — just use your AI agent.
+# The SessionStart hook auto-starts the daemon and creates a session on first use.
 # ... use your AI agent (hooks capture actions automatically) ...
-sentinel recap <session-id>
+
+# Recap the current session
+sentinel recap
 
 # Export and commit
-sentinel export <session-id> --format markdown
-sentinel commit <session-id> --apply
-
-# End the session
-sentinel end <session-id>
+sentinel export --format markdown
+sentinel commit --apply
 ```
 
 ## CLI Commands
@@ -107,6 +103,9 @@ Starts the HTTP daemon that receives hook events and serves the REST API:
 sentinel serve                     # start on configured port (default 7437)
 ```
 
+{: .note }
+**You typically don't need to run `sentinel serve` manually.** After `sentinel init`, the SessionStart hook script auto-starts the daemon the first time you open an agent session. `sentinel serve` is useful for foreground operation (watching logs live) or advanced deployments.
+
 The daemon:
 - Receives PreToolUse/PostToolUse hooks from Claude Code and Copilot CLI
 - Manages session lifecycle (SessionStart/SessionEnd)
@@ -123,14 +122,18 @@ Auto-detects installed AI agents and configures hook forwarding:
 sentinel init                      # detect and configure all agents
 ```
 
-**Claude Code:** Writes/merges `.claude/settings.json` with HTTP hooks:
-- PreToolUse → `POST http://localhost:7437/hooks/pre-tool-use`
-- PostToolUse → `POST http://localhost:7437/hooks/post-tool-use`
-- SessionStart/End → command hooks via curl
+**Claude Code:** Writes/merges `.claude/settings.json` with HTTP hooks for tool events and bash script hooks for session lifecycle:
+- PreToolUse → `POST http://localhost:7437/hooks/pre-tool-use` (HTTP, 5 s timeout)
+- PostToolUse → `POST http://localhost:7437/hooks/post-tool-use` (HTTP, 5 s timeout)
+- SessionStart → `bash .claude/hooks/scripts/sentinel-session-start.sh` (command, 15 s timeout)
+- SessionEnd → `bash .claude/hooks/scripts/sentinel-session-end.sh` (command, 5 s timeout)
 
-**Copilot CLI:** Creates `.github/hooks/sentinel.json` + shell scripts:
-- Generates 4 forwarding scripts that pipe stdin JSON to the daemon
-- Scripts are executable (0755) and handle daemon-down gracefully
+Also writes the two bash scripts to `.claude/hooks/scripts/`. The SessionStart script **auto-starts the daemon on-demand** — no `sentinel serve` required.
+
+**Copilot CLI:** Creates `.github/hooks/sentinel.json` + 4 shell scripts:
+- Generates forwarding scripts that pipe stdin JSON to the daemon (allow fallback if daemon down)
+- `sessionStart` script uses `$PPID`-scoped temp file for session ID isolation across concurrent sessions
+- `sessionStart` script also **auto-starts the daemon on-demand** (30 s timeout covers cold start)
 
 ### `sentinel export`
 
@@ -348,7 +351,7 @@ Agent (Claude Code) → PostToolUse POST → localhost:7437/hooks/post-tool-use
 
 ```bash
 sentinel init    # auto-detects agents and writes hook configs
-sentinel serve   # start the daemon
+                 # daemon auto-starts on first agent session — no sentinel serve needed
 ```
 
 `sentinel init` merges into existing config files (preserves non-hook keys). The generated configs are committable — your whole team gets hooks on `git clone`.
