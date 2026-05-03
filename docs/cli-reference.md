@@ -228,17 +228,35 @@ Daemon stopped
 
 ## `sentinel stop`
 
-Stop the SentinelOS daemon gracefully.
+End any open sessions, then stop the SentinelOS daemon gracefully.
 
 ```bash
 sentinel stop
 ```
 
-Reads the PID from `~/.config/sentinel/sentinel.pid`, sends `SIGTERM`, and waits up to 5 seconds for the process to exit (the daemon responds with graceful shutdown: allows up to 5 seconds for in-flight requests to complete). The PID file is removed by the daemon itself on exit.
+Lists all open sessions and shows them in the confirmation prompt before acting. On confirmation, each open session is ended (stats finalised), then `SIGTERM` is sent to the daemon. The command waits up to 5 seconds for the process to exit. The PID file is removed by the daemon itself on exit.
 
-**Output**
+**Output — with open sessions**
 
 ```
+Daemon running (pid 12345).
+
+1 open session(s) will be ended:
+  01KQNN43V6Y1QA56DQ73B7H61X  branch: feat/my-feature          started 4m12s ago
+
+Stop daemon? [y/N]: y
+Ended 1 session(s).
+Stopping daemon (pid 12345)...
+Daemon stopped.
+```
+
+**Output — no open sessions**
+
+```
+Daemon running (pid 12345).
+No open sessions.
+
+Stop daemon? [y/N]: y
 Stopping daemon (pid 12345)...
 Daemon stopped.
 ```
@@ -246,6 +264,33 @@ Daemon stopped.
 **Errors**
 
 - `daemon is not running` — No PID file found (or it contains PID 0)
+
+---
+
+## `sentinel purge`
+
+Permanently delete all sessions and actions from the database.
+
+```bash
+sentinel purge
+```
+
+Lists how many sessions exist (broken down by open vs ended) and requires typing `yes` to confirm. If the daemon is running it is stopped first, then the database file is removed. This cannot be undone.
+
+**Output**
+
+```
+This will permanently delete all sentinel data:
+  5 session(s)  (1 open, 4 ended)
+  All recorded actions
+  Daemon will be stopped first
+
+This cannot be undone. Type 'yes' to confirm: yes
+Stopping daemon...
+Purged. All data has been deleted.
+```
+
+Typing anything other than `yes` aborts with no changes made.
 
 ---
 
@@ -298,7 +343,7 @@ Scans the current directory and environment to detect agents, then writes hook c
 
 **What it writes**
 
-For **Claude Code**: merges `"hooks"` key into `.claude/settings.json` (or creates the file). Preserves all existing JSON keys. Idempotent — skips if sentinel URLs already present.
+For **Claude Code**: merges sentinel hook groups into `.claude/settings.json` (or creates the file). Preserves all existing top-level keys **and** any existing hook groups within each event type — sentinel's matcher group is **appended** to the existing array rather than replacing it. This means a developer's own `PreToolUse` hooks (e.g. a custom security checker) are kept intact and run before sentinel's hook. Idempotent per event type — if sentinel is already registered for a given event type it is not added again, but missing event types are still filled in.
 
 For **Copilot CLI**: creates `.github/hooks/sentinel.json` + four shell scripts in `.github/hooks/scripts/`. Each script reads stdin, forwards via `curl`, and falls back to `{"permissionDecision":"allow"}` if the daemon is unreachable — the agent is never blocked by Sentinel failures.
 

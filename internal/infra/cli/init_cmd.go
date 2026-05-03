@@ -123,36 +123,72 @@ func buildClaudeHooks(port int) map[string]any {
 	}
 }
 
-// claudeHooksAlreadyConfigured checks whether sentinel hooks are present.
-func claudeHooksAlreadyConfigured(data map[string]any, port int) bool {
-	hooks, ok := data["hooks"]
-	if !ok {
-		return false
-	}
-	raw, err := json.Marshal(hooks)
-	if err != nil {
-		return false
-	}
+// mergeClaudeHooks merges sentinel hook groups into the existing hooks value,
+// appending per event type only where sentinel is not already registered.
+// Returns the merged hooks map and whether any changes were made.
+func mergeClaudeHooks(existingHooks any, port int) (map[string]any, bool) {
+	sentinel := buildClaudeHooks(port)
 	target := fmt.Sprintf("localhost:%d", port)
-	return strings.Contains(string(raw), target)
+
+	existing, ok := existingHooks.(map[string]any)
+	if !ok {
+		// No hooks key or wrong type — use sentinel's hooks as-is.
+		return sentinel, true
+	}
+
+	result := make(map[string]any, len(existing))
+	for k, v := range existing {
+		result[k] = v
+	}
+
+	changed := false
+	for eventType, groupsAny := range sentinel {
+		groups := groupsAny.([]any)
+		current := toAnySlice(result[eventType])
+		raw, _ := json.Marshal(current)
+		if strings.Contains(string(raw), target) {
+			// Sentinel already registered for this event type.
+			continue
+		}
+		result[eventType] = append(current, groups...)
+		changed = true
+	}
+
+	return result, changed
+}
+
+// toAnySlice safely casts v to []any, returning nil if not a slice.
+func toAnySlice(v any) []any {
+	if v == nil {
+		return nil
+	}
+	s, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	return s
 }
 
 // writeClaudeSettings merges sentinel hooks into the Claude Code settings file.
-// It preserves all existing keys and only overwrites "hooks".
+// It preserves all existing top-level keys and existing hooks within each event
+// type — sentinel's matcher group is appended rather than replacing existing ones.
 func writeClaudeSettings(settingsPath string, port int) (status string, err error) {
 	data := make(map[string]any)
+	fileExists := false
 
 	existing, readErr := os.ReadFile(settingsPath)
 	if readErr == nil {
+		fileExists = true
 		if err := json.Unmarshal(existing, &data); err != nil {
 			return "", fmt.Errorf("parsing %s: %w", settingsPath, err)
 		}
-		if claudeHooksAlreadyConfigured(data, port) {
-			return "already configured", nil
-		}
 	}
 
-	data["hooks"] = buildClaudeHooks(port)
+	merged, changed := mergeClaudeHooks(data["hooks"], port)
+	if fileExists && !changed {
+		return "already configured", nil
+	}
+	data["hooks"] = merged
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

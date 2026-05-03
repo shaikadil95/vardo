@@ -76,9 +76,14 @@ then presents structured session summaries and exports.`,
 		rootCmd.AddCommand(newServeCmd(deps.Config, deps.ServerFactory))
 	}
 
-	// stop — send SIGTERM to the running daemon.
-	if deps != nil && deps.Config != nil {
-		rootCmd.AddCommand(newStopCmd(deps.Config))
+	// stop — end open sessions then send SIGTERM to the running daemon.
+	if deps != nil && deps.Config != nil && deps.Store != nil {
+		rootCmd.AddCommand(newStopCmd(deps.Config, deps.Store))
+	}
+
+	// purge — permanently delete all sessions and actions.
+	if deps != nil && deps.Config != nil && deps.Store != nil {
+		rootCmd.AddCommand(newPurgeCmd(deps.Config, deps.Store))
 	}
 
 	// restart — stop daemon then launch fresh one in background.

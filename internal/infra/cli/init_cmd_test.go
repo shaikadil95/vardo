@@ -9,133 +9,332 @@ import (
 	"github.com/vardotech/sentinel/internal/infra/config"
 )
 
-func TestInitCmd_ClaudeCodeSetup(t *testing.T) {
-	dir := t.TempDir()
-	port := 7437
+// --- writeClaudeSettings ---
 
+func TestWriteClaudeSettings_FreshFile(t *testing.T) {
+	dir := t.TempDir()
 	settingsPath := filepath.Join(dir, ".claude", "settings.json")
-	status, err := writeClaudeSettings(settingsPath, port)
+
+	status, err := writeClaudeSettings(settingsPath, 7437)
 	if err != nil {
-		t.Fatalf("writeClaudeSettings failed: %v", err)
+		t.Fatalf("unexpected error: %v", err)
 	}
 	if status != "configured" {
-		t.Fatalf("expected status 'configured', got %q", status)
+		t.Fatalf("expected 'configured', got %q", status)
 	}
 
-	// Verify file exists and is valid JSON.
-	data, err := os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatalf("reading settings: %v", err)
-	}
-
+	data, _ := os.ReadFile(settingsPath)
 	var parsed map[string]any
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("invalid JSON: %v", err)
 	}
 
-	// Verify hooks key exists.
-	hooks, ok := parsed["hooks"]
-	if !ok {
-		t.Fatal("missing 'hooks' key")
-	}
-	hooksMap, ok := hooks.(map[string]any)
-	if !ok {
-		t.Fatal("hooks is not a map")
-	}
-
-	// Verify all four hook types exist.
+	hooksMap := requireHooksMap(t, parsed)
 	for _, key := range []string{"PreToolUse", "PostToolUse", "SessionStart", "SessionEnd"} {
 		if _, ok := hooksMap[key]; !ok {
-			t.Errorf("missing hook type %q", key)
+			t.Errorf("missing hook event type %q", key)
 		}
 	}
-
-	// Verify the URL contains the correct port.
-	raw, _ := json.Marshal(hooks)
-	if got := string(raw); !contains(got, "localhost:7437") {
-		t.Errorf("hooks JSON does not contain localhost:7437: %s", got)
+	raw, _ := json.Marshal(hooksMap)
+	if !contains(string(raw), "localhost:7437") {
+		t.Error("hooks do not reference localhost:7437")
 	}
 }
 
-func TestInitCmd_ClaudeCodeMerge(t *testing.T) {
+func TestWriteClaudeSettings_PreservesTopLevelKeys(t *testing.T) {
 	dir := t.TempDir()
-	port := 7437
-
 	claudeDir := filepath.Join(dir, ".claude")
-	if err := os.MkdirAll(claudeDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.MkdirAll(claudeDir, 0o755)
 
-	// Write existing settings with a custom key.
-	existing := map[string]any{
+	initial := map[string]any{
 		"customKey": "customValue",
 		"permissions": map[string]any{
 			"allow": []any{"Read", "Write"},
 		},
 	}
-	data, _ := json.MarshalIndent(existing, "", "  ")
 	settingsPath := filepath.Join(claudeDir, "settings.json")
-	if err := os.WriteFile(settingsPath, data, 0o644); err != nil {
-		t.Fatal(err)
+	writeJSON(t, settingsPath, initial)
+
+	if _, err := writeClaudeSettings(settingsPath, 7437); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 
-	status, err := writeClaudeSettings(settingsPath, port)
-	if err != nil {
-		t.Fatalf("writeClaudeSettings failed: %v", err)
-	}
-	if status != "configured" {
-		t.Fatalf("expected status 'configured', got %q", status)
-	}
-
-	// Re-read and verify merge.
-	merged, err := os.ReadFile(settingsPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var parsed map[string]any
-	if err := json.Unmarshal(merged, &parsed); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
-	}
+	readJSON(t, settingsPath, &parsed)
 
-	// Custom key preserved.
 	if v, ok := parsed["customKey"]; !ok || v != "customValue" {
-		t.Error("customKey was not preserved during merge")
+		t.Error("customKey was not preserved")
 	}
-
-	// Permissions preserved.
 	if _, ok := parsed["permissions"]; !ok {
-		t.Error("permissions key was not preserved during merge")
+		t.Error("permissions key was not preserved")
 	}
-
-	// Hooks added.
 	if _, ok := parsed["hooks"]; !ok {
 		t.Error("hooks key was not added")
 	}
 }
 
-func TestInitCmd_CopilotCLISetup(t *testing.T) {
+func TestWriteClaudeSettings_PreservesExistingHookGroups(t *testing.T) {
 	dir := t.TempDir()
-	port := 7437
+	claudeDir := filepath.Join(dir, ".claude")
+	_ = os.MkdirAll(claudeDir, 0o755)
 
-	status, err := writeCopilotHooks(dir, port)
+	// Developer has their own PreToolUse hook.
+	devHook := map[string]any{
+		"matcher": "Bash",
+		"hooks": []any{
+			map[string]any{"type": "command", "command": "security-check.sh"},
+		},
+	}
+	initial := map[string]any{
+		"hooks": map[string]any{
+			"PreToolUse": []any{devHook},
+		},
+	}
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	writeJSON(t, settingsPath, initial)
+
+	status, err := writeClaudeSettings(settingsPath, 7437)
 	if err != nil {
-		t.Fatalf("writeCopilotHooks failed: %v", err)
+		t.Fatalf("unexpected error: %v", err)
 	}
 	if status != "configured" {
-		t.Fatalf("expected status 'configured', got %q", status)
-	}
-
-	// Verify sentinel.json.
-	configPath := filepath.Join(dir, ".github", "hooks", "sentinel.json")
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		t.Fatalf("reading sentinel.json: %v", err)
+		t.Fatalf("expected 'configured', got %q", status)
 	}
 
 	var parsed map[string]any
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		t.Fatalf("invalid JSON: %v", err)
+	readJSON(t, settingsPath, &parsed)
+	hooksMap := requireHooksMap(t, parsed)
+
+	preToolUse := toAnySlice(hooksMap["PreToolUse"])
+	if len(preToolUse) < 2 {
+		t.Fatalf("PreToolUse should have at least 2 groups (dev + sentinel), got %d", len(preToolUse))
 	}
+
+	// Developer's hook must be first (preserved, not replaced).
+	firstGroup, ok := preToolUse[0].(map[string]any)
+	if !ok {
+		t.Fatal("first PreToolUse group is not a map")
+	}
+	if firstGroup["matcher"] != "Bash" {
+		t.Errorf("developer hook not preserved as first entry; got matcher=%v", firstGroup["matcher"])
+	}
+
+	// Sentinel's hook must be appended after.
+	raw, _ := json.Marshal(preToolUse[1:])
+	if !contains(string(raw), "localhost:7437") {
+		t.Error("sentinel hook not appended to PreToolUse")
+	}
+
+	// Other event types should also have sentinel hooks.
+	for _, key := range []string{"PostToolUse", "SessionStart", "SessionEnd"} {
+		groups := toAnySlice(hooksMap[key])
+		groupRaw, _ := json.Marshal(groups)
+		if !contains(string(groupRaw), "localhost:7437") {
+			t.Errorf("sentinel hook missing from %s", key)
+		}
+	}
+}
+
+func TestWriteClaudeSettings_PartiallyConfigured(t *testing.T) {
+	dir := t.TempDir()
+	claudeDir := filepath.Join(dir, ".claude")
+	_ = os.MkdirAll(claudeDir, 0o755)
+
+	// Sentinel already in PreToolUse only.
+	initial := map[string]any{
+		"hooks": map[string]any{
+			"PreToolUse": []any{
+				map[string]any{
+					"matcher": "",
+					"hooks": []any{
+						map[string]any{"type": "http", "url": "http://localhost:7437/hooks/pre-tool-use"},
+					},
+				},
+			},
+		},
+	}
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	writeJSON(t, settingsPath, initial)
+
+	status, err := writeClaudeSettings(settingsPath, 7437)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Something changed (PostToolUse, SessionStart, SessionEnd added).
+	if status != "configured" {
+		t.Fatalf("expected 'configured' for partial setup, got %q", status)
+	}
+
+	var parsed map[string]any
+	readJSON(t, settingsPath, &parsed)
+	hooksMap := requireHooksMap(t, parsed)
+
+	// PreToolUse must NOT have a duplicate sentinel entry.
+	preGroups := toAnySlice(hooksMap["PreToolUse"])
+	raw, _ := json.Marshal(preGroups)
+	count := countOccurrences(string(raw), "localhost:7437")
+	if count != 1 {
+		t.Errorf("PreToolUse has %d sentinel entries, want exactly 1", count)
+	}
+
+	// Missing event types must now have sentinel.
+	for _, key := range []string{"PostToolUse", "SessionStart", "SessionEnd"} {
+		groups := toAnySlice(hooksMap[key])
+		groupRaw, _ := json.Marshal(groups)
+		if !contains(string(groupRaw), "localhost:7437") {
+			t.Errorf("sentinel hook missing from %s after partial update", key)
+		}
+	}
+}
+
+func TestWriteClaudeSettings_AlreadyConfigured(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, ".claude", "settings.json")
+
+	if _, err := writeClaudeSettings(settingsPath, 7437); err != nil {
+		t.Fatalf("first run: %v", err)
+	}
+
+	status, err := writeClaudeSettings(settingsPath, 7437)
+	if err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	if status != "already configured" {
+		t.Fatalf("expected 'already configured', got %q", status)
+	}
+}
+
+func TestWriteClaudeSettings_AlreadyConfigured_NoDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, ".claude", "settings.json")
+
+	if _, err := writeClaudeSettings(settingsPath, 7437); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeClaudeSettings(settingsPath, 7437); err != nil {
+		t.Fatal(err)
+	}
+
+	var parsed map[string]any
+	readJSON(t, settingsPath, &parsed)
+	hooksMap := requireHooksMap(t, parsed)
+
+	for _, key := range []string{"PreToolUse", "PostToolUse", "SessionStart", "SessionEnd"} {
+		groups := toAnySlice(hooksMap[key])
+		raw, _ := json.Marshal(groups)
+		if count := countOccurrences(string(raw), "localhost:7437"); count != 1 {
+			t.Errorf("%s has %d sentinel entries after two runs, want 1", key, count)
+		}
+	}
+}
+
+func TestWriteClaudeSettings_MalformedHooksKey(t *testing.T) {
+	dir := t.TempDir()
+	claudeDir := filepath.Join(dir, ".claude")
+	_ = os.MkdirAll(claudeDir, 0o755)
+
+	// hooks is a string, not a map.
+	initial := map[string]any{"hooks": "not-a-map"}
+	settingsPath := filepath.Join(claudeDir, "settings.json")
+	writeJSON(t, settingsPath, initial)
+
+	status, err := writeClaudeSettings(settingsPath, 7437)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if status != "configured" {
+		t.Fatalf("expected 'configured', got %q", status)
+	}
+
+	var parsed map[string]any
+	readJSON(t, settingsPath, &parsed)
+	requireHooksMap(t, parsed)
+}
+
+func TestWriteClaudeSettings_CustomPort(t *testing.T) {
+	dir := t.TempDir()
+	settingsPath := filepath.Join(dir, ".claude", "settings.json")
+
+	if _, err := writeClaudeSettings(settingsPath, 9999); err != nil {
+		t.Fatal(err)
+	}
+
+	data, _ := os.ReadFile(settingsPath)
+	if !contains(string(data), "localhost:9999") {
+		t.Error("custom port 9999 not found in output")
+	}
+}
+
+// --- mergeClaudeHooks ---
+
+func TestMergeClaudeHooks_NilInput(t *testing.T) {
+	merged, changed := mergeClaudeHooks(nil, 7437)
+	if !changed {
+		t.Error("expected changed=true for nil input")
+	}
+	for _, key := range []string{"PreToolUse", "PostToolUse", "SessionStart", "SessionEnd"} {
+		if _, ok := merged[key]; !ok {
+			t.Errorf("missing %s in merged result", key)
+		}
+	}
+}
+
+func TestMergeClaudeHooks_EmptyMap(t *testing.T) {
+	merged, changed := mergeClaudeHooks(map[string]any{}, 7437)
+	if !changed {
+		t.Error("expected changed=true for empty map")
+	}
+	if len(merged) != 4 {
+		t.Errorf("expected 4 event types, got %d", len(merged))
+	}
+}
+
+func TestMergeClaudeHooks_PreservesUnknownEventTypes(t *testing.T) {
+	existing := map[string]any{
+		"CustomEvent": []any{
+			map[string]any{"matcher": "foo", "hooks": []any{}},
+		},
+	}
+	merged, _ := mergeClaudeHooks(existing, 7437)
+	if _, ok := merged["CustomEvent"]; !ok {
+		t.Error("unknown event type CustomEvent was not preserved")
+	}
+}
+
+func TestMergeClaudeHooks_NoDuplicateOnRerun(t *testing.T) {
+	// Simulate running init twice.
+	first, _ := mergeClaudeHooks(nil, 7437)
+	second, changed := mergeClaudeHooks(first, 7437)
+
+	if changed {
+		t.Error("expected changed=false when all event types already have sentinel")
+	}
+
+	for _, key := range []string{"PreToolUse", "PostToolUse", "SessionStart", "SessionEnd"} {
+		groups := toAnySlice(second[key])
+		raw, _ := json.Marshal(groups)
+		if count := countOccurrences(string(raw), "localhost:7437"); count != 1 {
+			t.Errorf("%s has %d sentinel entries after two merges, want 1", key, count)
+		}
+	}
+}
+
+// --- writeCopilotHooks ---
+
+func TestWriteCopilotHooks_FreshSetup(t *testing.T) {
+	dir := t.TempDir()
+
+	status, err := writeCopilotHooks(dir, 7437)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if status != "configured" {
+		t.Fatalf("expected 'configured', got %q", status)
+	}
+
+	configPath := filepath.Join(dir, ".github", "hooks", "sentinel.json")
+	var parsed map[string]any
+	readJSON(t, configPath, &parsed)
 
 	if v, ok := parsed["version"]; !ok || v != float64(1) {
 		t.Errorf("expected version 1, got %v", v)
@@ -151,7 +350,6 @@ func TestInitCmd_CopilotCLISetup(t *testing.T) {
 		}
 	}
 
-	// Verify scripts exist and are executable.
 	scripts := []string{
 		"sentinel-pre-tool-use.sh",
 		"sentinel-post-tool-use.sh",
@@ -169,7 +367,6 @@ func TestInitCmd_CopilotCLISetup(t *testing.T) {
 		if info.Mode()&0o111 == 0 {
 			t.Errorf("script %s is not executable", s)
 		}
-
 		content, _ := os.ReadFile(path)
 		if !contains(string(content), "#!/usr/bin/env bash") {
 			t.Errorf("script %s missing shebang", s)
@@ -180,70 +377,22 @@ func TestInitCmd_CopilotCLISetup(t *testing.T) {
 	}
 }
 
-func TestInitCmd_AlreadyConfigured(t *testing.T) {
-	t.Run("claude", func(t *testing.T) {
-		dir := t.TempDir()
-		port := 7437
-
-		// First setup.
-		settingsPath := filepath.Join(dir, ".claude", "settings.json")
-		status, err := writeClaudeSettings(settingsPath, port)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status != "configured" {
-			t.Fatalf("first run: expected 'configured', got %q", status)
-		}
-
-		// Second run should detect already configured.
-		status, err = writeClaudeSettings(settingsPath, port)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status != "already configured" {
-			t.Fatalf("second run: expected 'already configured', got %q", status)
-		}
-	})
-
-	t.Run("copilot", func(t *testing.T) {
-		dir := t.TempDir()
-		port := 7437
-
-		// First setup.
-		status, err := writeCopilotHooks(dir, port)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status != "configured" {
-			t.Fatalf("first run: expected 'configured', got %q", status)
-		}
-
-		// Second run should detect already configured.
-		status, err = writeCopilotHooks(dir, port)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if status != "already configured" {
-			t.Fatalf("second run: expected 'already configured', got %q", status)
-		}
-	})
-}
-
-func TestInitCmd_CustomPort(t *testing.T) {
+func TestWriteCopilotHooks_AlreadyConfigured(t *testing.T) {
 	dir := t.TempDir()
-	port := 9999
 
-	settingsPath := filepath.Join(dir, ".claude", "settings.json")
-	_, err := writeClaudeSettings(settingsPath, port)
+	if _, err := writeCopilotHooks(dir, 7437); err != nil {
+		t.Fatal(err)
+	}
+	status, err := writeCopilotHooks(dir, 7437)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	data, _ := os.ReadFile(settingsPath)
-	if !contains(string(data), "localhost:9999") {
-		t.Error("custom port 9999 not found in output")
+	if status != "already configured" {
+		t.Fatalf("expected 'already configured', got %q", status)
 	}
 }
+
+// --- newInitCmd ---
 
 func TestInitCmd_CobraCommand(t *testing.T) {
 	cfg := config.Default()
@@ -256,6 +405,54 @@ func TestInitCmd_CobraCommand(t *testing.T) {
 	if cmd.Short == "" {
 		t.Error("Short description is empty")
 	}
+}
+
+// --- helpers ---
+
+func requireHooksMap(t *testing.T, parsed map[string]any) map[string]any {
+	t.Helper()
+	h, ok := parsed["hooks"]
+	if !ok {
+		t.Fatal("missing 'hooks' key in settings")
+	}
+	m, ok := h.(map[string]any)
+	if !ok {
+		t.Fatalf("'hooks' is not a map, got %T", h)
+	}
+	return m
+}
+
+func writeJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		t.Fatalf("marshalling JSON: %v", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatalf("writing %s: %v", path, err)
+	}
+}
+
+func readJSON(t *testing.T, path string, v any) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %s: %v", path, err)
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		t.Fatalf("parsing %s: %v", path, err)
+	}
+}
+
+func countOccurrences(s, substr string) int {
+	count := 0
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			count++
+			i += len(substr) - 1
+		}
+	}
+	return count
 }
 
 func contains(s, substr string) bool {
