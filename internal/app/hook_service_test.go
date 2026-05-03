@@ -454,76 +454,76 @@ func TestSessionEnd_NoSession(t *testing.T) {
 // but the user resumes work without firing sessionStart again, the PostToolUse handler
 // automatically reopens the session so it shows as active in sentinel history.
 func TestPostToolUse_ReopensEndedSession(t *testing.T) {
-store := newHookMockStore()
-svc := newTestHookService(store, nil, nil)
+	store := newHookMockStore()
+	svc := newTestHookService(store, nil, nil)
 
-// Set up an already-ended session.
-now := time.Now()
-store.sessions["cop-ended"] = domain.Session{
-ID:      "cop-ended",
-EndedAt: &now,
-}
+	// Set up an already-ended session.
+	now := time.Now()
+	store.sessions["cop-ended"] = domain.Session{
+		ID:      "cop-ended",
+		EndedAt: &now,
+	}
 
-// Simulate a tool hook arriving for the ended session (resume without sessionStart).
-event := domain.HookEvent{
-HookType:  domain.HookPostToolUse,
-AgentType: domain.AgentCopilotCLI,
-ToolName:  "bash",
-ToolInput: map[string]any{"command": "go test ./..."},
-SessionID: "cop-ended",
-Timestamp: time.Now(),
-}
+	// Simulate a tool hook arriving for the ended session (resume without sessionStart).
+	event := domain.HookEvent{
+		HookType:  domain.HookPostToolUse,
+		AgentType: domain.AgentCopilotCLI,
+		ToolName:  "bash",
+		ToolInput: map[string]any{"command": "go test ./..."},
+		SessionID: "cop-ended",
+		Timestamp: time.Now(),
+	}
 
-if err := svc.HandlePostToolUse(context.Background(), event); err != nil {
-t.Fatalf("unexpected error: %v", err)
-}
+	if err := svc.HandlePostToolUse(context.Background(), event); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 
-// Session must be reopened (EndedAt cleared).
-sess := store.sessions["cop-ended"]
-if sess.EndedAt != nil {
-t.Error("expected session to be reopened (EndedAt cleared), but it is still ended")
-}
+	// Session must be reopened (EndedAt cleared).
+	sess := store.sessions["cop-ended"]
+	if sess.EndedAt != nil {
+		t.Error("expected session to be reopened (EndedAt cleared), but it is still ended")
+	}
 
-// Must be marked as active again.
-if store.activeSession != "cop-ended" {
-t.Errorf("activeSession = %q, want %q", store.activeSession, "cop-ended")
-}
+	// Must be marked as active again.
+	if store.activeSession != "cop-ended" {
+		t.Errorf("activeSession = %q, want %q", store.activeSession, "cop-ended")
+	}
 
-// Action must be recorded.
-if len(store.actions["cop-ended"]) == 0 {
-t.Error("expected action to be recorded for reopened session")
-}
+	// Action must be recorded.
+	if len(store.actions["cop-ended"]) == 0 {
+		t.Error("expected action to be recorded for reopened session")
+	}
 
-// ReopenSession must have been called exactly once.
-if len(store.reopened) != 1 || store.reopened[0] != "cop-ended" {
-t.Errorf("ReopenSession calls = %v, want [cop-ended]", store.reopened)
-}
+	// ReopenSession must have been called exactly once.
+	if len(store.reopened) != 1 || store.reopened[0] != "cop-ended" {
+		t.Errorf("ReopenSession calls = %v, want [cop-ended]", store.reopened)
+	}
 }
 
 // TestPostToolUse_ActiveSessionNotReopened verifies that an active (not ended) session
 // is not touched by the reopen logic.
 func TestPostToolUse_ActiveSessionNotReopened(t *testing.T) {
-store := newHookMockStore()
-svc := newTestHookService(store, nil, nil)
+	store := newHookMockStore()
+	svc := newTestHookService(store, nil, nil)
 
-store.sessions["cop-active"] = domain.Session{ID: "cop-active"}
+	store.sessions["cop-active"] = domain.Session{ID: "cop-active"}
 
-event := domain.HookEvent{
-HookType:  domain.HookPostToolUse,
-AgentType: domain.AgentCopilotCLI,
-ToolName:  "bash",
-ToolInput: map[string]any{"command": "ls"},
-SessionID: "cop-active",
-Timestamp: time.Now(),
-}
+	event := domain.HookEvent{
+		HookType:  domain.HookPostToolUse,
+		AgentType: domain.AgentCopilotCLI,
+		ToolName:  "bash",
+		ToolInput: map[string]any{"command": "ls"},
+		SessionID: "cop-active",
+		Timestamp: time.Now(),
+	}
 
-if err := svc.HandlePostToolUse(context.Background(), event); err != nil {
-t.Fatalf("unexpected error: %v", err)
-}
+	if err := svc.HandlePostToolUse(context.Background(), event); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 
-if len(store.reopened) != 0 {
-t.Errorf("ReopenSession should not have been called for an active session, got %v", store.reopened)
-}
+	if len(store.reopened) != 0 {
+		t.Errorf("ReopenSession should not have been called for an active session, got %v", store.reopened)
+	}
 }
 
 // TestSessionStart_ReopensEndedSession verifies that HandleSessionStart reopens an

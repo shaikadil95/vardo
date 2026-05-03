@@ -94,7 +94,7 @@ func (m *mockStore) ListSessions(_ context.Context, _ domain.SessionFilter) ([]d
 	return m.sessions, nil
 }
 func (m *mockStore) DeleteSession(_ context.Context, _ string) error { return nil }
-func (m *mockStore) ReopenSession(_ context.Context, _ string) error  { return nil }
+func (m *mockStore) ReopenSession(_ context.Context, _ string) error { return nil }
 func (m *mockStore) RecordAction(_ context.Context, _ string, _ domain.ActionRequest) error {
 	return nil
 }
