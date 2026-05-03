@@ -40,6 +40,7 @@ func (m *branchMockStore) GetSession(_ context.Context, id string) (domain.Sessi
 
 func (m *branchMockStore) CreateSession(context.Context, domain.Session) error { return nil }
 func (m *branchMockStore) EndSession(context.Context, string) error            { return nil }
+func (m *branchMockStore) ReopenSession(context.Context, string) error         { return nil }
 func (m *branchMockStore) DeleteSession(context.Context, string) error         { return nil }
 func (m *branchMockStore) RecordAction(context.Context, string, domain.ActionRequest) error {
 	return nil

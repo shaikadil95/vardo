@@ -95,7 +95,15 @@ func (h *HookService) HandlePostToolUse(ctx context.Context, event domain.HookEv
 	}
 	action.SessionID = sessionID
 
-	// 4. Record to store
+	// 4. If the session was previously ended (e.g. Copilot CLI resumed without
+	// firing sessionStart again), reopen it so it shows as active in history.
+	if sess, err := h.store.GetSession(ctx, sessionID); err == nil && sess.EndedAt != nil {
+		if reopenErr := h.store.ReopenSession(ctx, sessionID); reopenErr == nil {
+			_ = h.store.SetActiveSession(ctx, sessionID)
+		}
+	}
+
+	// 5. Record to store
 	return h.store.RecordAction(ctx, sessionID, action)
 }
 

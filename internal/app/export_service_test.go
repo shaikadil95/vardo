@@ -28,6 +28,7 @@ func (m *mockExportStore) GetActions(_ context.Context, _ string) ([]domain.Acti
 
 func (m *mockExportStore) CreateSession(context.Context, domain.Session) error { return nil }
 func (m *mockExportStore) EndSession(context.Context, string) error            { return nil }
+func (m *mockExportStore) ReopenSession(context.Context, string) error         { return nil }
 func (m *mockExportStore) ListSessions(context.Context, domain.SessionFilter) ([]domain.Session, error) {
 	return nil, nil
 }

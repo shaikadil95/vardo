@@ -21,6 +21,12 @@ type SessionStore interface {
 	// Returns domain.ErrSessionNotFound if not found, domain.ErrSessionClosed if already ended.
 	EndSession(ctx context.Context, id string) error
 
+	// ReopenSession clears the ended marker on a session and marks it active again.
+	// Used when tool activity arrives for a session that was previously closed
+	// (e.g. Copilot CLI resumes a conversation without firing sessionStart again).
+	// Returns domain.ErrSessionNotFound if the session does not exist.
+	ReopenSession(ctx context.Context, id string) error
+
 	// ListSessions returns sessions matching the filter, ordered by start time descending.
 	ListSessions(ctx context.Context, filter domain.SessionFilter) ([]domain.Session, error)
 

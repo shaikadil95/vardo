@@ -20,6 +20,7 @@ type hookMockStore struct {
 	createErr     error
 	recordErr     error
 	endErr        error
+	reopened      []string
 }
 
 func newHookMockStore() *hookMockStore {
@@ -56,6 +57,17 @@ func (m *hookMockStore) EndSession(_ context.Context, id string) error {
 	now := time.Now()
 	s.EndedAt = &now
 	m.sessions[id] = s
+	return nil
+}
+
+func (m *hookMockStore) ReopenSession(_ context.Context, id string) error {
+	s, ok := m.sessions[id]
+	if !ok {
+		return domain.ErrSessionNotFound
+	}
+	s.EndedAt = nil
+	m.sessions[id] = s
+	m.reopened = append(m.reopened, id)
 	return nil
 }
 
@@ -436,4 +448,80 @@ func TestSessionEnd_NoSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
+}
+
+// TestPostToolUse_ReopensEndedSession verifies that if a Copilot CLI session was ended
+// but the user resumes work without firing sessionStart again, the PostToolUse handler
+// automatically reopens the session so it shows as active in sentinel history.
+func TestPostToolUse_ReopensEndedSession(t *testing.T) {
+store := newHookMockStore()
+svc := newTestHookService(store, nil, nil)
+
+// Set up an already-ended session.
+now := time.Now()
+store.sessions["cop-ended"] = domain.Session{
+ID:      "cop-ended",
+EndedAt: &now,
+}
+
+// Simulate a tool hook arriving for the ended session (resume without sessionStart).
+event := domain.HookEvent{
+HookType:  domain.HookPostToolUse,
+AgentType: domain.AgentCopilotCLI,
+ToolName:  "bash",
+ToolInput: map[string]any{"command": "go test ./..."},
+SessionID: "cop-ended",
+Timestamp: time.Now(),
+}
+
+if err := svc.HandlePostToolUse(context.Background(), event); err != nil {
+t.Fatalf("unexpected error: %v", err)
+}
+
+// Session must be reopened (EndedAt cleared).
+sess := store.sessions["cop-ended"]
+if sess.EndedAt != nil {
+t.Error("expected session to be reopened (EndedAt cleared), but it is still ended")
+}
+
+// Must be marked as active again.
+if store.activeSession != "cop-ended" {
+t.Errorf("activeSession = %q, want %q", store.activeSession, "cop-ended")
+}
+
+// Action must be recorded.
+if len(store.actions["cop-ended"]) == 0 {
+t.Error("expected action to be recorded for reopened session")
+}
+
+// ReopenSession must have been called exactly once.
+if len(store.reopened) != 1 || store.reopened[0] != "cop-ended" {
+t.Errorf("ReopenSession calls = %v, want [cop-ended]", store.reopened)
+}
+}
+
+// TestPostToolUse_ActiveSessionNotReopened verifies that an active (not ended) session
+// is not touched by the reopen logic.
+func TestPostToolUse_ActiveSessionNotReopened(t *testing.T) {
+store := newHookMockStore()
+svc := newTestHookService(store, nil, nil)
+
+store.sessions["cop-active"] = domain.Session{ID: "cop-active"}
+
+event := domain.HookEvent{
+HookType:  domain.HookPostToolUse,
+AgentType: domain.AgentCopilotCLI,
+ToolName:  "bash",
+ToolInput: map[string]any{"command": "ls"},
+SessionID: "cop-active",
+Timestamp: time.Now(),
+}
+
+if err := svc.HandlePostToolUse(context.Background(), event); err != nil {
+t.Fatalf("unexpected error: %v", err)
+}
+
+if len(store.reopened) != 0 {
+t.Errorf("ReopenSession should not have been called for an active session, got %v", store.reopened)
+}
 }

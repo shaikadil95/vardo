@@ -163,6 +163,10 @@ func (s *Store) EndSession(ctx context.Context, id string) error {
 	return err
 }
 
+func (s *Store) ReopenSession(_ context.Context, _ string) error {
+	return fmt.Errorf("cannot reopen sessions via REST API (daemon manages writes)")
+}
+
 func (s *Store) CreateSession(_ context.Context, _ domain.Session) error {
 	return fmt.Errorf("cannot create sessions via REST API (daemon manages writes)")
 }

@@ -147,6 +147,33 @@ func (s *Store) EndSession(_ context.Context, id string) error {
 	})
 }
 
+// ReopenSession clears the ended marker, allowing a previously closed session
+// to accept new activity (e.g. Copilot CLI resuming without firing sessionStart).
+func (s *Store) ReopenSession(_ context.Context, id string) error {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketSessions)
+		data := b.Get([]byte(id))
+		if data == nil {
+			return domain.ErrSessionNotFound
+		}
+
+		var session domain.Session
+		buf := make([]byte, len(data))
+		copy(buf, data)
+		if err := json.Unmarshal(buf, &session); err != nil {
+			return fmt.Errorf("unmarshal session: %w", err)
+		}
+
+		session.EndedAt = nil
+
+		updated, err := json.Marshal(session)
+		if err != nil {
+			return fmt.Errorf("marshal reopened session: %w", err)
+		}
+		return b.Put([]byte(id), updated)
+	})
+}
+
 func (s *Store) ListSessions(_ context.Context, filter domain.SessionFilter) ([]domain.Session, error) {
 	var sessions []domain.Session
 

@@ -62,6 +62,7 @@ domain → port → app → adapter → infra
 - **Copilot CLI** (`sessionStart` → `type: command`, 30 s timeout):
   - Script at `.github/hooks/scripts/sentinel-session-start.sh` generates a `$PPID`-scoped UUID session ID, writes it to `/tmp/sentinel-${PPID}.session`, starts the daemon on-demand, then injects `sessionId` into the payload (using `jq` if available, `sed` fallback).
   - `toolArgs` wire format: **JSON-encoded string** (not object) — `applyCopilotFields` double-unmarshals. `timestamp` is **Unix milliseconds** (integer) — stripped from payload before struct decode to avoid `time.Time.UnmarshalJSON` error, then converted via `time.UnixMilli(ms)`.
+  - **Session-start/end payloads are minimal** — only `sessionId`, `timestamp`, and `cwd` are present (no `toolName`, no `hookEventName`). Agent detection falls back to the `sessionId` camelCase key. Timestamp stripping is agent-agnostic (checks for non-string value) so misdetection never causes parse failures.
 
 ## Branch-level Session Grouping
 
