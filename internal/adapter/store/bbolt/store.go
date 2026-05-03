@@ -204,6 +204,14 @@ func (s *Store) ListSessions(_ context.Context, filter domain.SessionFilter) ([]
 				continue
 			}
 
+			// Compute live stats for active sessions (same as GetSession).
+			if session.EndedAt == nil {
+				ab := tx.Bucket(bucketActions)
+				if actionBucket := ab.Bucket([]byte(session.ID)); actionBucket != nil {
+					session.Stats = computeStats(actionBucket)
+				}
+			}
+
 			sessions = append(sessions, session)
 		}
 		return nil
