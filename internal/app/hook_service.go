@@ -108,6 +108,8 @@ func (h *HookService) HandlePostToolUse(ctx context.Context, event domain.HookEv
 }
 
 // HandleSessionStart creates a new session and marks it active.
+// If the session ID already exists (e.g. claude --resume or Copilot CLI resume
+// with same PPID-scoped ID), the existing session is reopened instead.
 func (h *HookService) HandleSessionStart(ctx context.Context, event domain.HookEvent) error {
 	session := domain.Session{
 		ID:        domain.NewID(),
@@ -117,6 +119,16 @@ func (h *HookService) HandleSessionStart(ctx context.Context, event domain.HookE
 	}
 	if event.SessionID != "" {
 		session.ID = event.SessionID
+	}
+
+	// Session already exists — reopen if ended, then mark active.
+	if existing, err := h.store.GetSession(ctx, session.ID); err == nil {
+		if existing.EndedAt != nil {
+			if err := h.store.ReopenSession(ctx, session.ID); err != nil {
+				return fmt.Errorf("reopening session: %w", err)
+			}
+		}
+		return h.store.SetActiveSession(ctx, session.ID)
 	}
 
 	if err := h.store.CreateSession(ctx, session); err != nil {

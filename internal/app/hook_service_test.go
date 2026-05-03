@@ -525,3 +525,63 @@ if len(store.reopened) != 0 {
 t.Errorf("ReopenSession should not have been called for an active session, got %v", store.reopened)
 }
 }
+
+// TestSessionStart_ReopensEndedSession verifies that HandleSessionStart reopens an
+// already-ended session when the same session ID arrives (claude --resume or Copilot CLI
+// resume with the same PPID-scoped ID).
+func TestSessionStart_ReopensEndedSession(t *testing.T) {
+	store := newHookMockStore()
+	svc := newTestHookService(store, nil, nil)
+
+	now := time.Now()
+	store.sessions["resume-id"] = domain.Session{ID: "resume-id", EndedAt: &now}
+
+	event := domain.HookEvent{
+		HookType:  domain.HookSessionStart,
+		AgentType: domain.AgentClaudeCode,
+		SessionID: "resume-id",
+		Timestamp: time.Now(),
+	}
+
+	if err := svc.HandleSessionStart(context.Background(), event); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	sess := store.sessions["resume-id"]
+	if sess.EndedAt != nil {
+		t.Error("expected EndedAt to be cleared after resume, but it is still set")
+	}
+	if store.activeSession != "resume-id" {
+		t.Errorf("activeSession = %q, want %q", store.activeSession, "resume-id")
+	}
+	if len(store.reopened) != 1 || store.reopened[0] != "resume-id" {
+		t.Errorf("ReopenSession calls = %v, want [resume-id]", store.reopened)
+	}
+}
+
+// TestSessionStart_ActiveSessionResumed verifies that if an active (not ended) session
+// receives a sessionStart again, it is just marked active without calling ReopenSession.
+func TestSessionStart_ActiveSessionResumed(t *testing.T) {
+	store := newHookMockStore()
+	svc := newTestHookService(store, nil, nil)
+
+	store.sessions["active-id"] = domain.Session{ID: "active-id"}
+
+	event := domain.HookEvent{
+		HookType:  domain.HookSessionStart,
+		AgentType: domain.AgentClaudeCode,
+		SessionID: "active-id",
+		Timestamp: time.Now(),
+	}
+
+	if err := svc.HandleSessionStart(context.Background(), event); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if store.activeSession != "active-id" {
+		t.Errorf("activeSession = %q, want %q", store.activeSession, "active-id")
+	}
+	if len(store.reopened) != 0 {
+		t.Errorf("ReopenSession should not be called for an active session, got %v", store.reopened)
+	}
+}
