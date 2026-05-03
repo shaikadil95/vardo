@@ -389,6 +389,11 @@ echo "$SESSION_ID" > "$SENTINEL_SESSION_FILE"
 # Start daemon on-demand if it is not already running.
 if ! curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1; then
   SENTINEL_BIN=$(command -v sentinel 2>/dev/null || true)
+  if [ -z "$SENTINEL_BIN" ]; then
+    for _p in "${HOME}/go/bin/sentinel" "${HOME}/.local/bin/sentinel" "/usr/local/bin/sentinel"; do
+      [ -x "$_p" ] && SENTINEL_BIN="$_p" && break
+    done
+  fi
   if [ -n "$SENTINEL_BIN" ]; then
     mkdir -p "$(dirname "$LOG")"
     nohup "$SENTINEL_BIN" serve >"$LOG" 2>&1 &
@@ -427,7 +432,11 @@ if [ -f "$SENTINEL_SESSION_FILE" ]; then
 fi
 PAYLOAD=$(cat)
 if [ -n "$SESSION_ID" ]; then
-  PAYLOAD=$(echo "$PAYLOAD" | sed "s/}$/, \"sessionId\": \"$SESSION_ID\"}/")
+  if command -v jq >/dev/null 2>&1; then
+    PAYLOAD=$(echo "$PAYLOAD" | jq --arg sid "$SESSION_ID" '. + {sessionId: $sid}')
+  else
+    PAYLOAD=$(echo "$PAYLOAD" | sed "s/}$/, \"sessionId\": \"$SESSION_ID\"}/")
+  fi
 fi
 curl -s -X POST "%s/hooks/session-end" \
   -H "Content-Type: application/json" \
@@ -451,7 +460,11 @@ if [ -f "$SENTINEL_SESSION_FILE" ]; then
 fi
 PAYLOAD=$(cat)
 if [ -n "$SESSION_ID" ]; then
-  PAYLOAD=$(echo "$PAYLOAD" | sed "s/}$/, \"sessionId\": \"$SESSION_ID\"}/")
+  if command -v jq >/dev/null 2>&1; then
+    PAYLOAD=$(echo "$PAYLOAD" | jq --arg sid "$SESSION_ID" '. + {sessionId: $sid}')
+  else
+    PAYLOAD=$(echo "$PAYLOAD" | sed "s/}$/, \"sessionId\": \"$SESSION_ID\"}/")
+  fi
 fi
 curl -s -X POST "%s/hooks/%s" \
   -H "Content-Type: application/json" \

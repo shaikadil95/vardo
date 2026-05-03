@@ -112,10 +112,12 @@ func (h *HookService) HandlePostToolUse(ctx context.Context, event domain.HookEv
 // with same PPID-scoped ID), the existing session is reopened instead.
 func (h *HookService) HandleSessionStart(ctx context.Context, event domain.HookEvent) error {
 	session := domain.Session{
-		ID:        domain.NewID(),
-		StartedAt: time.Now(),
-		Agent:     event.AgentType,
-		Project:   event.CWD,
+		ID:         domain.NewID(),
+		StartedAt:  time.Now(),
+		Agent:      event.AgentType,
+		Project:    event.CWD,
+		Branch:     detectBranch(event.CWD),
+		Checkpoint: getGitHEAD(event.CWD),
 	}
 	if event.SessionID != "" {
 		session.ID = event.SessionID
