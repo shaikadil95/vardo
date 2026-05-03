@@ -152,6 +152,15 @@ func (s *Server) decodeHookEvent(r *http.Request) (domain.HookEvent, string, err
 
 	agentType := detectAgent(raw)
 
+	// Copilot CLI sends timestamp as Unix milliseconds (integer), but
+	// time.Time.UnmarshalJSON only accepts RFC 3339 strings. Temporarily remove
+	// it before the struct unmarshal; applyCopilotFields re-adds it correctly.
+	var savedTimestamp json.RawMessage
+	if agentType == domain.AgentCopilotCLI {
+		savedTimestamp = raw["timestamp"]
+		delete(raw, "timestamp")
+	}
+
 	// Re-marshal and decode into the canonical struct.
 	fullBody, err := json.Marshal(raw)
 	if err != nil {
@@ -165,6 +174,9 @@ func (s *Server) decodeHookEvent(r *http.Request) (domain.HookEvent, string, err
 
 	// Handle Copilot CLI camelCase fields by checking raw keys.
 	if agentType == domain.AgentCopilotCLI {
+		if savedTimestamp != nil {
+			raw["timestamp"] = savedTimestamp
+		}
 		applyCopilotFields(raw, &event)
 	}
 
@@ -187,6 +199,12 @@ func detectAgent(raw map[string]json.RawMessage) string {
 }
 
 // applyCopilotFields maps camelCase Copilot CLI fields to the canonical HookEvent.
+//
+// Key differences from Claude Code wire format:
+//   - toolArgs is a JSON-encoded string, not an object
+//   - toolResult is an object with resultType/textResultForLlm keys
+//   - timestamp is Unix milliseconds (int64), not an ISO-8601 string
+//   - session_id is provided via the generated $PPID-scoped script mechanism
 func applyCopilotFields(raw map[string]json.RawMessage, event *domain.HookEvent) {
 	if v, ok := raw["toolName"]; ok {
 		var s string
@@ -194,12 +212,34 @@ func applyCopilotFields(raw map[string]json.RawMessage, event *domain.HookEvent)
 			event.ToolName = s
 		}
 	}
-	if v, ok := raw["toolInput"]; ok {
-		var m map[string]any
-		if json.Unmarshal(v, &m) == nil {
-			event.ToolInput = m
+
+	// toolArgs is a JSON-encoded string in Copilot CLI payloads, not an object.
+	if v, ok := raw["toolArgs"]; ok {
+		var argsStr string
+		if json.Unmarshal(v, &argsStr) == nil {
+			var m map[string]any
+			if json.Unmarshal([]byte(argsStr), &m) == nil {
+				event.ToolInput = m
+			}
 		}
 	}
+
+	// toolResult carries execution outcome in PostToolUse events.
+	if v, ok := raw["toolResult"]; ok {
+		var result map[string]any
+		if json.Unmarshal(v, &result) == nil {
+			event.ToolOutput = result
+		}
+	}
+
+	// timestamp is Unix milliseconds as an integer.
+	if v, ok := raw["timestamp"]; ok {
+		var ms int64
+		if json.Unmarshal(v, &ms) == nil && ms > 0 {
+			event.Timestamp = time.UnixMilli(ms)
+		}
+	}
+
 	if v, ok := raw["sessionId"]; ok {
 		var s string
 		if json.Unmarshal(v, &s) == nil {

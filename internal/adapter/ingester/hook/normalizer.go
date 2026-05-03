@@ -142,12 +142,31 @@ func normalizeToolName(name string) string {
 }
 
 // buildResult converts PostToolUse event data into a Result.
+// Handles both Claude Code (output/stdout/error/stderr keys) and
+// Copilot CLI (resultType/textResultForLlm keys) output shapes.
 func buildResult(event domain.HookEvent) *domain.Result {
 	r := &domain.Result{
 		DurationMs: event.DurationMs,
 		Metadata:   event.ToolOutput,
 	}
 
+	// Copilot CLI: resultType is "success", "failure", or "denied".
+	if rt := getString(event.ToolOutput, "resultType"); rt != "" {
+		switch rt {
+		case "success":
+			r.Status = "success"
+		case "denied":
+			r.Status = "denied"
+		default:
+			r.Status = "error"
+		}
+		if out := getString(event.ToolOutput, "textResultForLlm"); out != "" {
+			r.Output = truncate(out, 2048)
+		}
+		return r
+	}
+
+	// Claude Code: error keys take priority over output keys.
 	if errMsg := getString(event.ToolOutput, "error", "stderr"); errMsg != "" {
 		r.Status = "error"
 		r.Error = truncate(errMsg, 1024)

@@ -67,8 +67,20 @@ actions to the SentinelOS daemon. Currently supports Claude Code and Copilot CLI
 	return cmd
 }
 
+// claudeHookScriptDir is the directory (relative to project root) where Claude Code
+// hook scripts are written. Using a dedicated sub-directory keeps them discoverable
+// and away from the settings.json file.
+const claudeHookScriptDir = ".claude/hooks/scripts"
+
 // buildClaudeHooks returns the hooks map for Claude Code settings.json.
 // Claude Code requires matcher groups: [{"matcher": "...", "hooks": [...]}]
+// Timeout values are in seconds (not milliseconds).
+//
+// PreToolUse/PostToolUse use HTTP hooks (bidirectional, low-latency).
+// SessionStart/SessionEnd use command hooks (bash scripts) because:
+//   - SessionStart is command-only in some Claude Code versions.
+//   - Command hooks can write additionalContext to stdout, injecting branch info.
+//   - The script handles on-demand daemon startup transparently.
 func buildClaudeHooks(port int) map[string]any {
 	base := fmt.Sprintf("http://localhost:%d", port)
 	return map[string]any{
@@ -79,7 +91,7 @@ func buildClaudeHooks(port int) map[string]any {
 					map[string]any{
 						"type":    "http",
 						"url":     base + "/hooks/pre-tool-use",
-						"timeout": 5000,
+						"timeout": 5,
 					},
 				},
 			},
@@ -91,19 +103,22 @@ func buildClaudeHooks(port int) map[string]any {
 					map[string]any{
 						"type":    "http",
 						"url":     base + "/hooks/post-tool-use",
-						"timeout": 5000,
+						"timeout": 5,
 					},
 				},
 			},
 		},
+		// SessionStart uses a script so it can: (1) start the daemon on-demand,
+		// (2) inject additionalContext (branch info) back to Claude via stdout.
+		// Timeout is generous (15 s) to cover daemon cold-start (~5–8 s typical).
 		"SessionStart": []any{
 			map[string]any{
 				"matcher": "",
 				"hooks": []any{
 					map[string]any{
 						"type":    "command",
-						"command": fmt.Sprintf(`curl -sf -X POST %s/hooks/session-start -H 'Content-Type: application/json' -d @- < /dev/stdin`, base),
-						"timeout": 3000,
+						"command": "bash " + claudeHookScriptDir + "/sentinel-session-start.sh",
+						"timeout": 15,
 					},
 				},
 			},
@@ -114,8 +129,8 @@ func buildClaudeHooks(port int) map[string]any {
 				"hooks": []any{
 					map[string]any{
 						"type":    "command",
-						"command": fmt.Sprintf(`curl -sf -X POST %s/hooks/session-end -H 'Content-Type: application/json' -d @- < /dev/stdin`, base),
-						"timeout": 3000,
+						"command": "bash " + claudeHookScriptDir + "/sentinel-session-end.sh",
+						"timeout": 5,
 					},
 				},
 			},
@@ -128,7 +143,7 @@ func buildClaudeHooks(port int) map[string]any {
 // Returns the merged hooks map and whether any changes were made.
 func mergeClaudeHooks(existingHooks any, port int) (map[string]any, bool) {
 	sentinel := buildClaudeHooks(port)
-	target := fmt.Sprintf("localhost:%d", port)
+	urlMarker := fmt.Sprintf("localhost:%d", port)
 
 	existing, ok := existingHooks.(map[string]any)
 	if !ok {
@@ -146,8 +161,9 @@ func mergeClaudeHooks(existingHooks any, port int) (map[string]any, bool) {
 		groups := groupsAny.([]any)
 		current := toAnySlice(result[eventType])
 		raw, _ := json.Marshal(current)
-		if strings.Contains(string(raw), target) {
-			// Sentinel already registered for this event type.
+		rawStr := string(raw)
+		// Detect existing sentinel registration via HTTP URL or script path marker.
+		if strings.Contains(rawStr, urlMarker) || strings.Contains(rawStr, claudeHookScriptDir+"/sentinel") {
 			continue
 		}
 		result[eventType] = append(current, groups...)
@@ -216,39 +232,227 @@ func setupClaudeCode(cmd *cobra.Command, projectRoot string, port int) error {
 	if err != nil {
 		return err
 	}
+	if err := writeClaudeHookScripts(projectRoot, port); err != nil {
+		return err
+	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  ✓ claude: %s (%s)\n", status, settingsPath)
 	return nil
 }
 
+// claudeSessionStartScript returns the bash session-start hook for Claude Code.
+//
+// It performs three jobs:
+//  1. Starts the sentinel daemon on-demand if it is not already running
+//     (nohup sentinel serve, then polls /health up to 10 s).
+//  2. Forwards the hook payload (Claude's session JSON) to the daemon so it can
+//     create and record the session automatically.
+//  3. Writes a JSON additionalContext to stdout so Claude receives the active
+//     branch name at the top of the conversation — no manual annotation needed.
+//
+// The script is written to .claude/hooks/scripts/ and referenced from
+// settings.json as `bash .claude/hooks/scripts/sentinel-session-start.sh`.
+func claudeSessionStartScript(port int) string {
+	base := fmt.Sprintf("http://localhost:%d", port)
+	return fmt.Sprintf(`#!/usr/bin/env bash
+# SentinelOS — Claude Code SessionStart
+# Starts the sentinel daemon on-demand, registers the session, and injects
+# branch context back into the conversation via additionalContext.
+set -uo pipefail
+
+PORT=%d
+LOG="${HOME}/.sentinel/daemon.log"
+
+# Start daemon on-demand if it is not already running.
+if ! curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1; then
+  SENTINEL_BIN=$(command -v sentinel 2>/dev/null || true)
+  if [ -n "$SENTINEL_BIN" ]; then
+    mkdir -p "$(dirname "$LOG")"
+    nohup "$SENTINEL_BIN" serve >"$LOG" 2>&1 &
+    for i in $(seq 1 20); do
+      sleep 0.5
+      curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1 && break
+    done
+  fi
+fi
+
+# Forward hook payload to daemon (daemon auto-creates the session).
+PAYLOAD=$(cat)
+echo "$PAYLOAD" | curl -sf -X POST "%s/hooks/session-start" \
+  -H 'Content-Type: application/json' -d @- >/dev/null 2>&1 || true
+
+# Inject current branch into Claude's conversation context via stdout.
+BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
+if [ -n "$BRANCH" ]; then
+  echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Sentinel recording active | branch: ${BRANCH}\"}}"
+fi
+`, port, base)
+}
+
+// claudeSessionEndScript returns the bash session-end hook for Claude Code.
+// It forwards the payload to the daemon; the daemon closes the session record.
+func claudeSessionEndScript(port int) string {
+	base := fmt.Sprintf("http://localhost:%d", port)
+	return fmt.Sprintf(`#!/usr/bin/env bash
+# SentinelOS — Claude Code SessionEnd
+set -uo pipefail
+curl -sf -X POST "%s/hooks/session-end" \
+  -H 'Content-Type: application/json' -d @- >/dev/null 2>&1 || true
+`, base)
+}
+
+// writeClaudeHookScripts writes the bash hook scripts that Claude Code's
+// command-type hooks reference. Scripts are placed in .claude/hooks/scripts/.
+func writeClaudeHookScripts(projectRoot string, port int) error {
+	scriptsDir := filepath.Join(projectRoot, claudeHookScriptDir)
+	if err := os.MkdirAll(scriptsDir, 0o755); err != nil {
+		return fmt.Errorf("creating %s: %w", scriptsDir, err)
+	}
+	scripts := []struct {
+		name    string
+		content string
+	}{
+		{"sentinel-session-start.sh", claudeSessionStartScript(port)},
+		{"sentinel-session-end.sh", claudeSessionEndScript(port)},
+	}
+	for _, s := range scripts {
+		path := filepath.Join(scriptsDir, s.name)
+		if err := os.WriteFile(path, []byte(s.content), 0o755); err != nil {
+			return fmt.Errorf("writing %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
 // buildCopilotConfig returns the sentinel.json content for Copilot CLI hooks.
+// Format per GitHub docs: each event maps to an array of hook objects with
+// "type", "bash", "powershell", and "timeoutSec" fields.
 func buildCopilotConfig() map[string]any {
 	return map[string]any{
 		"version": 1,
 		"hooks": map[string]any{
-			"preToolUse": map[string]any{
-				"command": ".github/hooks/scripts/sentinel-pre-tool-use.sh",
+			"preToolUse": []any{
+				map[string]any{
+					"type":       "command",
+					"bash":       ".github/hooks/scripts/sentinel-pre-tool-use.sh",
+					"powershell": ".github/hooks/scripts/sentinel-pre-tool-use.ps1",
+					"timeoutSec": 5,
+				},
 			},
-			"postToolUse": map[string]any{
-				"command": ".github/hooks/scripts/sentinel-post-tool-use.sh",
+			"postToolUse": []any{
+				map[string]any{
+					"type":       "command",
+					"bash":       ".github/hooks/scripts/sentinel-post-tool-use.sh",
+					"powershell": ".github/hooks/scripts/sentinel-post-tool-use.ps1",
+					"timeoutSec": 5,
+				},
 			},
-			"sessionStart": map[string]any{
-				"command": ".github/hooks/scripts/sentinel-session-start.sh",
+			"sessionStart": []any{
+				map[string]any{
+					"type":       "command",
+					"bash":       ".github/hooks/scripts/sentinel-session-start.sh",
+					"powershell": ".github/hooks/scripts/sentinel-session-start.ps1",
+					"timeoutSec": 30,
+				},
 			},
-			"sessionEnd": map[string]any{
-				"command": ".github/hooks/scripts/sentinel-session-end.sh",
+			"sessionEnd": []any{
+				map[string]any{
+					"type":       "command",
+					"bash":       ".github/hooks/scripts/sentinel-session-end.sh",
+					"powershell": ".github/hooks/scripts/sentinel-session-end.ps1",
+					"timeoutSec": 5,
+				},
 			},
 		},
 	}
 }
 
-// copilotHookScript returns the bash script content for a Copilot CLI hook.
-func copilotHookScript(hookName string, port int) string {
+// copilotSessionStartScript returns the bash sessionStart hook script.
+// It starts the sentinel daemon on-demand if not running, generates a UUID
+// session ID scoped to $PPID (for concurrent-session isolation), writes it to
+// a temp file so pre/postToolUse scripts can correlate calls, then forwards the
+// enriched payload to the daemon.
+func copilotSessionStartScript(port int) string {
+	base := fmt.Sprintf("http://localhost:%d", port)
+	return fmt.Sprintf(`#!/usr/bin/env bash
+# SentinelOS hook — Copilot CLI sessionStart
+# Auto-starts the sentinel daemon on-demand if not running.
+set -uo pipefail
+
+PORT=%d
+LOG="${HOME}/.sentinel/daemon.log"
+SENTINEL_SESSION_FILE="/tmp/sentinel-${PPID}.session"
+
+# Generate a UUID session ID and persist it for this Copilot process.
+SESSION_ID=$(uuidgen 2>/dev/null || cat /proc/sys/kernel/random/uuid 2>/dev/null || date +%%s)
+echo "$SESSION_ID" > "$SENTINEL_SESSION_FILE"
+
+# Start daemon on-demand if it is not already running.
+if ! curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1; then
+  SENTINEL_BIN=$(command -v sentinel 2>/dev/null || true)
+  if [ -n "$SENTINEL_BIN" ]; then
+    mkdir -p "$(dirname "$LOG")"
+    nohup "$SENTINEL_BIN" serve >"$LOG" 2>&1 &
+    for i in $(seq 1 20); do
+      sleep 0.5
+      curl -sf "http://localhost:${PORT}/health" >/dev/null 2>&1 && break
+    done
+  fi
+fi
+
+# Inject session ID into payload and forward to daemon.
+PAYLOAD=$(cat)
+if command -v jq >/dev/null 2>&1; then
+  PAYLOAD=$(echo "$PAYLOAD" | jq --arg sid "$SESSION_ID" '. + {sessionId: $sid}')
+else
+  PAYLOAD=$(echo "$PAYLOAD" | sed "s/}$/, \"sessionId\": \"${SESSION_ID}\"}/")
+fi
+curl -s -X POST "%s/hooks/session-start" \
+  -H "Content-Type: application/json" \
+  -d "$PAYLOAD" 2>/dev/null || true
+`, port, base)
+}
+
+// copilotSessionEndScript returns the bash sessionEnd hook script.
+// It reads the session ID from the $PPID-scoped temp file and cleans it up.
+func copilotSessionEndScript(port int) string {
+	base := fmt.Sprintf("http://localhost:%d", port)
+	return fmt.Sprintf(`#!/usr/bin/env bash
+# SentinelOS hook — sessionEnd
+set -euo pipefail
+SENTINEL_SESSION_FILE="/tmp/sentinel-${PPID}.session"
+SESSION_ID=""
+if [ -f "$SENTINEL_SESSION_FILE" ]; then
+  SESSION_ID=$(cat "$SENTINEL_SESSION_FILE")
+  rm -f "$SENTINEL_SESSION_FILE"
+fi
+PAYLOAD=$(cat)
+if [ -n "$SESSION_ID" ]; then
+  PAYLOAD=$(echo "$PAYLOAD" | sed "s/}$/, \"sessionId\": \"$SESSION_ID\"}/")
+fi
+curl -s -X POST "%s/hooks/session-end" \
+  -H "Content-Type: application/json" \
+  -d "$PAYLOAD" 2>/dev/null || true
+`, base)
+}
+
+// copilotToolHookScript returns the bash pre/postToolUse hook script.
+// It reads the $PPID-scoped session ID and injects it, then forwards to the daemon.
+// On PreToolUse it echoes the allow decision so the agent is never blocked by sentinel failures.
+func copilotToolHookScript(hookName string, port int) string {
 	endpoint := hookNameToEndpoint(hookName)
 	base := fmt.Sprintf("http://localhost:%d", port)
 	return fmt.Sprintf(`#!/usr/bin/env bash
-# SentinelOS hook forwarder — %s
+# SentinelOS hook — %s
 set -euo pipefail
+SENTINEL_SESSION_FILE="/tmp/sentinel-${PPID}.session"
+SESSION_ID=""
+if [ -f "$SENTINEL_SESSION_FILE" ]; then
+  SESSION_ID=$(cat "$SENTINEL_SESSION_FILE")
+fi
 PAYLOAD=$(cat)
+if [ -n "$SESSION_ID" ]; then
+  PAYLOAD=$(echo "$PAYLOAD" | sed "s/}$/, \"sessionId\": \"$SESSION_ID\"}/")
+fi
 curl -s -X POST "%s/hooks/%s" \
   -H "Content-Type: application/json" \
   -d "$PAYLOAD" 2>/dev/null || echo '{"permissionDecision":"allow"}'
@@ -304,20 +508,21 @@ func writeCopilotHooks(projectRoot string, port int) (status string, err error) 
 		return "", fmt.Errorf("writing %s: %w", configPath, err)
 	}
 
-	// Write shell scripts
-	scripts := []struct {
-		name     string
-		hookName string
-	}{
-		{"sentinel-pre-tool-use.sh", "pre-tool-use"},
-		{"sentinel-post-tool-use.sh", "post-tool-use"},
-		{"sentinel-session-start.sh", "session-start"},
-		{"sentinel-session-end.sh", "session-end"},
+	// Write shell scripts: session lifecycle scripts use the $PPID session ID mechanism;
+	// tool hooks read the same temp file to correlate calls to the right session.
+	type script struct {
+		name    string
+		content string
+	}
+	scripts := []script{
+		{"sentinel-session-start.sh", copilotSessionStartScript(port)},
+		{"sentinel-session-end.sh", copilotSessionEndScript(port)},
+		{"sentinel-pre-tool-use.sh", copilotToolHookScript("pre-tool-use", port)},
+		{"sentinel-post-tool-use.sh", copilotToolHookScript("post-tool-use", port)},
 	}
 	for _, s := range scripts {
 		path := filepath.Join(scriptsDir, s.name)
-		content := copilotHookScript(s.hookName, port)
-		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		if err := os.WriteFile(path, []byte(s.content), 0o755); err != nil {
 			return "", fmt.Errorf("writing %s: %w", path, err)
 		}
 	}

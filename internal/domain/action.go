@@ -17,6 +17,7 @@ const (
 	ActionRunCommand ActionType = "run_command"
 	ActionRunScript  ActionType = "run_script"
 	ActionFetchURL   ActionType = "fetch_url"
+	ActionUserPrompt ActionType = "user_prompt"
 )
 
 // Category distinguishes state-changing actions from read-only ones.
@@ -105,7 +106,7 @@ func (a *ActionRequest) IsMutation() bool {
 // CategoryForType returns the default category for a given action type.
 func CategoryForType(t ActionType) Category {
 	switch t {
-	case ActionReadFile, ActionListDir:
+	case ActionReadFile, ActionListDir, ActionUserPrompt:
 		return CategoryObservation
 	default:
 		return CategoryMutation

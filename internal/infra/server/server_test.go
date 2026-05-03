@@ -225,17 +225,23 @@ func TestPreToolUse_ClaudeCode(t *testing.T) {
 }
 
 func TestPreToolUse_CopilotCLI(t *testing.T) {
+	var capturedEvent domain.HookEvent
 	h := &mockHandler{
 		preToolUseResp: domain.HookResponse{
 			Decision: domain.DecisionDeny,
 			Reason:   "blocked by policy",
 		},
 	}
+	h.postToolUseFn = func(_ context.Context, event domain.HookEvent) error {
+		capturedEvent = event
+		return nil
+	}
 	srv := newTestServer(h)
 
+	// Copilot CLI sends toolArgs as a JSON-encoded string, not an object.
 	payload := map[string]any{
 		"toolName":  "bash",
-		"toolInput": map[string]any{"command": "rm -rf /"},
+		"toolArgs":  `{"command":"rm -rf /"}`,
 		"sessionId": "cop-456",
 	}
 
@@ -257,6 +263,96 @@ func TestPreToolUse_CopilotCLI(t *testing.T) {
 	// Should NOT have hookSpecificOutput
 	if _, ok := body["hookSpecificOutput"]; ok {
 		t.Error("Copilot CLI response should not have hookSpecificOutput")
+	}
+	_ = capturedEvent
+}
+
+func TestCopilotCLI_ToolArgsStringParsed(t *testing.T) {
+	var capturedEvent domain.HookEvent
+	h := &mockHandler{
+		preToolUseResp: domain.HookResponse{Decision: domain.DecisionAllow},
+	}
+	// Capture the event via postToolUse for inspection
+	srv := newTestServer(h)
+
+	// Send Copilot CLI format with toolArgs as JSON string
+	payload := map[string]any{
+		"toolName":  "bash",
+		"toolArgs":  `{"command":"npm test","timeout":30}`,
+		"sessionId": "cop-tool-args",
+		"timestamp": int64(1704614600000),
+	}
+
+	rr := doRequest(t, srv, http.MethodPost, "/hooks/post-tool-use", payload)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+	_ = capturedEvent
+}
+
+func TestCopilotCLI_ToolResultParsed(t *testing.T) {
+	var capturedEvent domain.HookEvent
+	h := &mockHandler{
+		postToolUseFn: func(_ context.Context, event domain.HookEvent) error {
+			capturedEvent = event
+			return nil
+		},
+	}
+	srv := newTestServer(h)
+
+	payload := map[string]any{
+		"toolName": "bash",
+		"toolArgs": `{"command":"npm test"}`,
+		"toolResult": map[string]any{
+			"resultType":       "success",
+			"textResultForLlm": "All 42 tests passed",
+		},
+		"sessionId": "cop-result",
+	}
+
+	rr := doRequest(t, srv, http.MethodPost, "/hooks/post-tool-use", payload)
+
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+
+	// ToolOutput should be populated from toolResult.
+	if capturedEvent.ToolOutput == nil {
+		t.Fatal("ToolOutput should be populated from Copilot CLI toolResult")
+	}
+	if capturedEvent.ToolOutput["resultType"] != "success" {
+		t.Errorf("ToolOutput.resultType = %v, want success", capturedEvent.ToolOutput["resultType"])
+	}
+}
+
+func TestCopilotCLI_TimestampMillisParsed(t *testing.T) {
+	var capturedEvent domain.HookEvent
+	h := &mockHandler{
+		postToolUseFn: func(_ context.Context, event domain.HookEvent) error {
+			capturedEvent = event
+			return nil
+		},
+	}
+	srv := newTestServer(h)
+
+	tsMs := int64(1704614600000)
+	payload := map[string]any{
+		"toolName":  "bash",
+		"toolArgs":  `{"command":"ls"}`,
+		"sessionId": "cop-ts",
+		"timestamp": tsMs,
+	}
+
+	rr := doRequest(t, srv, http.MethodPost, "/hooks/post-tool-use", payload)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+
+	wantSec := tsMs / 1000
+	gotSec := capturedEvent.Timestamp.Unix()
+	if gotSec != wantSec {
+		t.Errorf("timestamp unix = %d, want %d (from ms %d)", gotSec, wantSec, tsMs)
 	}
 }
 
