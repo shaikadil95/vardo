@@ -511,6 +511,44 @@ func TestCopilotCLI_SessionEnd(t *testing.T) {
 	}
 }
 
+// TestCopilotCLI_MinimalSessionStart reproduces the real-world failure: the script-
+// generated payload has only "sessionId" + integer "timestamp" (no "toolName" or
+// "hookEventName"). This must not return a Time.UnmarshalJSON error.
+func TestCopilotCLI_MinimalSessionStart(t *testing.T) {
+	var capturedEvent domain.HookEvent
+	h := &mockHandler{
+		sessionStartFn: func(_ context.Context, event domain.HookEvent) error {
+			capturedEvent = event
+			return nil
+		},
+	}
+	srv := newTestServer(h)
+
+	tsMs := int64(1746230000000)
+	// Minimal payload: only what the script injects — no toolName, no hookEventName.
+	payload := map[string]any{
+		"sessionId": "cop-minimal-ppid-999",
+		"timestamp": tsMs,
+		"cwd":       "/home/user/project",
+	}
+
+	rr := doRequest(t, srv, http.MethodPost, "/hooks/session-start", payload)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rr.Code, http.StatusOK)
+	}
+	body := decodeBody(t, rr)
+	if body["status"] == "error" {
+		t.Fatalf("got error response (Time.UnmarshalJSON regression): %v", body["error"])
+	}
+	if capturedEvent.SessionID != "cop-minimal-ppid-999" {
+		t.Errorf("sessionId = %q, want %q", capturedEvent.SessionID, "cop-minimal-ppid-999")
+	}
+	wantSec := tsMs / 1000
+	if got := capturedEvent.Timestamp.Unix(); got != wantSec {
+		t.Errorf("timestamp unix = %d, want %d", got, wantSec)
+	}
+}
+
 func TestInvalidJSON(t *testing.T) {
 	srv := newTestServer(&mockHandler{})
 

@@ -141,8 +141,8 @@ func (s *Server) broadcastEvent(eventType string, payload map[string]any) {
 
 // decodeHookEvent reads the JSON body and auto-detects the agent type.
 // Detection heuristic:
-//   - "hook_event_name" present → Claude Code
-//   - "toolName" (camelCase) present → Copilot CLI
+//   - "hook_event_name" (snake_case) → Claude Code
+//   - "toolName" / "hookEventName" / "sessionId" (camelCase) → Copilot CLI
 //   - otherwise → unknown
 func (s *Server) decodeHookEvent(r *http.Request) (domain.HookEvent, string, error) {
 	var raw map[string]json.RawMessage
@@ -152,12 +152,14 @@ func (s *Server) decodeHookEvent(r *http.Request) (domain.HookEvent, string, err
 
 	agentType := detectAgent(raw)
 
-	// Copilot CLI sends timestamp as Unix milliseconds (integer), but
-	// time.Time.UnmarshalJSON only accepts RFC 3339 strings. Temporarily remove
-	// it before the struct unmarshal; applyCopilotFields re-adds it correctly.
+	// Strip any non-string "timestamp" value before struct unmarshal.
+	// time.Time.UnmarshalJSON only accepts RFC 3339 strings, so integer
+	// millisecond timestamps (sent by Copilot CLI and potentially others)
+	// must be removed first and re-applied after. We do this regardless of
+	// agent type so that agent detection failures don't cause parse errors.
 	var savedTimestamp json.RawMessage
-	if agentType == domain.AgentCopilotCLI {
-		savedTimestamp = raw["timestamp"]
+	if ts, ok := raw["timestamp"]; ok && !isJSONString(ts) {
+		savedTimestamp = ts
 		delete(raw, "timestamp")
 	}
 
@@ -172,11 +174,13 @@ func (s *Server) decodeHookEvent(r *http.Request) (domain.HookEvent, string, err
 		return domain.HookEvent{}, agentType, err
 	}
 
+	// Re-add the numeric timestamp so applyCopilotFields can convert it.
+	if savedTimestamp != nil {
+		raw["timestamp"] = savedTimestamp
+	}
+
 	// Handle Copilot CLI camelCase fields by checking raw keys.
 	if agentType == domain.AgentCopilotCLI {
-		if savedTimestamp != nil {
-			raw["timestamp"] = savedTimestamp
-		}
 		applyCopilotFields(raw, &event)
 	}
 
@@ -187,13 +191,21 @@ func (s *Server) decodeHookEvent(r *http.Request) (domain.HookEvent, string, err
 	return event, agentType, nil
 }
 
+// isJSONString reports whether a raw JSON value is a quoted string.
+func isJSONString(v json.RawMessage) bool {
+	return len(v) > 0 && v[0] == '"'
+}
+
 // detectAgent inspects raw JSON keys to determine the source agent.
 //
-// Heuristics:
+// Heuristics (in order of specificity):
 //   - "hook_event_name" (snake_case) → Claude Code
 //   - "toolName" (camelCase) → Copilot CLI tool event
 //   - "hookEventName" (camelCase) → Copilot CLI session lifecycle event
-//     (session-start/end payloads don't carry toolName)
+//   - "sessionId" (camelCase, no underscore) → Copilot CLI (scripts always inject this)
+//
+// Claude Code uses exclusively snake_case field names ("session_id", "tool_name", etc.).
+// Any camelCase field reliably indicates Copilot CLI.
 func detectAgent(raw map[string]json.RawMessage) string {
 	if _, ok := raw["hook_event_name"]; ok {
 		return domain.AgentClaudeCode
@@ -202,6 +214,9 @@ func detectAgent(raw map[string]json.RawMessage) string {
 		return domain.AgentCopilotCLI
 	}
 	if _, ok := raw["hookEventName"]; ok {
+		return domain.AgentCopilotCLI
+	}
+	if _, ok := raw["sessionId"]; ok {
 		return domain.AgentCopilotCLI
 	}
 	return domain.AgentUnknown
