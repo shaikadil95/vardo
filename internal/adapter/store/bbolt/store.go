@@ -23,6 +23,7 @@ var (
 	bucketSessions = []byte("sessions")
 	bucketActions  = []byte("actions")
 	bucketConfig   = []byte("config")
+	bucketCapsules = []byte("capsules")
 
 	keyActiveSession = []byte("active_session")
 )
@@ -47,7 +48,7 @@ func New(path string) (*Store, error) {
 
 	// Create top-level buckets
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, name := range [][]byte{bucketSessions, bucketActions, bucketConfig} {
+		for _, name := range [][]byte{bucketSessions, bucketActions, bucketConfig, bucketCapsules} {
 			if _, err := tx.CreateBucketIfNotExists(name); err != nil {
 				return err
 			}

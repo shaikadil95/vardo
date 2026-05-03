@@ -10,6 +10,51 @@ import (
 	"github.com/vardotech/sentinel/internal/domain"
 )
 
+// handleListCapsules returns capsules matching optional query filters.
+func (s *Server) handleListCapsules(w http.ResponseWriter, r *http.Request) {
+	if s.capsuleStore == nil {
+		writeError(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "capsule store not configured")
+		return
+	}
+	filter := domain.CapsuleFilter{
+		Branch:  r.URL.Query().Get("branch"),
+		Project: r.URL.Query().Get("project"),
+		Agent:   r.URL.Query().Get("agent"),
+	}
+	if l := r.URL.Query().Get("limit"); l != "" {
+		limit, _ := strconv.Atoi(l)
+		filter.Limit = limit
+	}
+	if filter.Limit == 0 {
+		filter.Limit = 20
+	}
+	capsules, err := s.capsuleStore.FindCapsules(r.Context(), filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	writeSuccess(w, capsules)
+}
+
+// handleGetCapsule returns a single capsule by ID.
+func (s *Server) handleGetCapsule(w http.ResponseWriter, r *http.Request) {
+	if s.capsuleStore == nil {
+		writeError(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "capsule store not configured")
+		return
+	}
+	id := r.PathValue("id")
+	c, err := s.capsuleStore.GetCapsule(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, domain.ErrCapsuleNotFound) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "capsule not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	writeSuccess(w, c)
+}
+
 // handleCreateSession creates a new session via the daemon.
 // Requires the server to be configured with WithSessionCreator.
 func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {

@@ -390,6 +390,76 @@ End a session via the REST API.
 
 ---
 
+## Capsules API
+
+### `GET /api/v1/capsules`
+
+List context capsules with optional filters. Returns capsules newest-first.
+
+**Query parameters**
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `branch` | string | Filter by git branch name |
+| `project` | string | Filter by project path |
+| `agent` | string | Filter by agent name (`claude`, `copilot`, etc.) |
+| `limit` | integer | Max results (default: 20) |
+
+**Response** (HTTP 200)
+
+```json
+{
+  "data": [
+    {
+      "id": "01JSTK3M7N2P4Q6R8S0T1V2W3X",
+      "session_id": "01JSTK2L6M0N2P4Q6R8S9T0V1W",
+      "created_at": "2026-05-03T10:22:00Z",
+      "artifact": {
+        "transcript_path": "/Users/you/.claude/projects/.../transcript.jsonl",
+        "action_summary": "Session (claude) on branch \"feat/auth\": 31 actions (24 mutations), 8 file(s) changed."
+      },
+      "sci": {
+        "branch": "feat/auth",
+        "project": "/Users/you/myproject",
+        "files": ["src/auth.ts", "src/middleware.ts"],
+        "agent": "claude",
+        "checkpoint": "a1b2c3d4",
+        "started_at": "2026-05-03T10:10:00Z",
+        "ended_at": "2026-05-03T10:22:00Z"
+      }
+    }
+  ]
+}
+```
+
+**Errors**
+
+| HTTP | Code | Reason |
+|------|------|--------|
+| 501 | `NOT_IMPLEMENTED` | Daemon was started without a capsule store |
+| 500 | `STORE_ERROR` | Database read error |
+
+---
+
+### `GET /api/v1/capsules/{id}`
+
+Get a single capsule by ID.
+
+**Path parameters**
+
+| Parameter | Description |
+|-----------|-------------|
+| `id` | Capsule ULID |
+
+**Response** (HTTP 200) — Capsule object (same shape as list item above)
+
+**Error** (HTTP 404)
+```json
+{ "error": { "code": "NOT_FOUND", "message": "capsule not found" } }
+```
+
+---
+
 ## SSE Event Stream
 
 ### `GET /api/v1/events`

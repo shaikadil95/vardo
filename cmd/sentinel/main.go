@@ -7,6 +7,7 @@ import (
 	"os"
 	"sync"
 
+	"github.com/vardotech/sentinel/internal/adapter/capsule/similarity"
 	commitAdapter "github.com/vardotech/sentinel/internal/adapter/commit"
 	bashExporter "github.com/vardotech/sentinel/internal/adapter/exporter/bash"
 	jsonExporter "github.com/vardotech/sentinel/internal/adapter/exporter/json"
@@ -42,6 +43,7 @@ func main() {
 
 	// Open bbolt store. If locked (daemon is running), fall back to HTTP store.
 	var store port.SessionStore
+	var capsuleStore port.CapsuleStore
 	var storeCloser func() error
 
 	boltStore, err := bbolt.New(cfg.DatabasePath())
@@ -52,11 +54,14 @@ func main() {
 		}
 		// Daemon holds the lock — use HTTP-backed store for read operations.
 		baseURL := fmt.Sprintf("http://localhost:%d", cfg.Hooks.Port)
-		store = httpstore.New(baseURL)
+		httpStore := httpstore.New(baseURL)
+		store = httpStore
+		capsuleStore = httpStore
 		storeCloser = func() error { return nil }
 		_, _ = fmt.Fprintf(os.Stderr, "note: using daemon API (store locked by sentinel serve)\n")
 	} else {
 		store = boltStore
+		capsuleStore = boltStore
 		storeCloser = boltStore.Close
 	}
 	defer func() { _ = storeCloser() }()
@@ -69,6 +74,10 @@ func main() {
 		closeOnce.Do(func() { closeErr = storeCloser() })
 		return closeErr
 	}
+
+	// Capsule service — wired before other services since HookService depends on it.
+	evaluator := similarity.New()
+	capsuleSvc := app.NewCapsuleService(store, capsuleStore, evaluator)
 
 	// Core services.
 	sessionSvc := app.NewSessionService(store)
@@ -101,7 +110,7 @@ func main() {
 		// Hook pipeline: normalizer → risk classifier → policy → recorder.
 		hookNorm := hookIngester.New()
 		policy := noop.New()
-		hookSvc := app.NewHookService(store, normalizer, policy, hookNorm)
+		hookSvc := app.NewHookService(store, normalizer, policy, hookNorm, capsuleSvc)
 
 		serverFactory = func() *server.Server {
 			return server.New(server.Config{
@@ -115,7 +124,8 @@ func main() {
 						ProjectRoot: opts.Project,
 						Branch:      opts.Branch,
 					})
-				})
+				}).
+				WithCapsuleStore(boltStore)
 		}
 	}
 
@@ -123,6 +133,7 @@ func main() {
 		SessionService: sessionSvc,
 		RecapService:   recapSvc,
 		ExportService:  exportSvc,
+		CapsuleService: capsuleSvc,
 		CommitGen:      commitGen,
 		Store:          store,
 		Config:         &cfg,

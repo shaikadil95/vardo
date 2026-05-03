@@ -30,20 +30,21 @@ SentinelOS is built with a strict Hexagonal (Ports & Adapters) architecture. The
 │                       Application Layer                          │
 │          app/session_service.go    app/recap.go                  │
 │          app/hook_service.go       app/export_service.go         │
+│          app/capsule.go                                          │
 └────────────────────────────┬────────────────────────────────────┘
                              │ implements
 ┌────────────────────────────▼────────────────────────────────────┐
 │                         Port Layer (interfaces)                  │
 │    port/store.go    port/ingester.go    port/normalizer.go       │
 │    port/policy.go   port/exporter.go   port/hook_handler.go      │
-│    port/commit.go                                                │
+│    port/commit.go   port/capsule.go                              │
 └────────────────────────────┬────────────────────────────────────┘
                              │ defined in
 ┌────────────────────────────▼────────────────────────────────────┐
 │                         Domain Layer                             │
 │        domain/action.go    domain/session.go    domain/hook.go   │
 │        domain/raw_input.go domain/commit.go     domain/id.go     │
-│        domain/errors.go                                          │
+│        domain/capsule.go   domain/errors.go                      │
 │   Zero external dependencies (only stdlib + ulid)               │
 └─────────────────────────────────────────────────────────────────┘
                              │ implemented by
@@ -54,7 +55,7 @@ SentinelOS is built with a strict Hexagonal (Ports & Adapters) architecture. The
 │  adapter/ingester/lockfile/    adapter/exporter/markdown/        │
 │  adapter/ingester/shellhist/   adapter/exporter/bash/            │
 │  adapter/ingester/hook/        adapter/exporter/json/            │
-│  adapter/commit/                                                 │
+│  adapter/capsule/similarity/   adapter/commit/                   │
 └─────────────────────────────────────────────────────────────────┘
 ```
 
@@ -124,7 +125,8 @@ The pure business model. Zero external dependencies (only `github.com/oklog/ulid
 | `hook.go` | `HookEvent`, `HookResponse`, `ClaudeCodeResponse`, `CopilotCLIResponse`, agent/hook type constants |
 | `raw_input.go` | `RawInput` sealed interface + `GitDiffInput`, `LockfileInput`, `ShellHistoryInput`, `HookPayloadInput` |
 | `commit.go` | `CommitMessage`, `ExportFormat` constants |
-| `errors.go` | All domain errors (`ErrSessionNotFound`, `ErrDaemonRunning`, etc.) |
+| `capsule.go` | `Capsule`, `SurroundingContextInfo`, `CapsuleArtifact`, `CapsuleFilter` |
+| `errors.go` | All domain errors (`ErrSessionNotFound`, `ErrCapsuleNotFound`, `ErrDaemonRunning`, etc.) |
 | `id.go` | Thread-safe ULID generation (`NewID()`, `NewIDFromTime()`) |
 
 ### `port/`
@@ -134,6 +136,7 @@ Interface contracts only — no implementations.
 | File | Interface |
 |------|---------|
 | `store.go` | `SessionStore` (8 methods: CRUD + active session + prune) |
+| `capsule.go` | `CapsuleStore` (5 methods: Save/Get/Find/Delete/Prune), `SimilarityEvaluator` |
 | `ingester.go` | `Ingester` |
 | `normalizer.go` | `Normalizer` |
 | `policy.go` | `PolicyEvaluator` |
@@ -150,8 +153,9 @@ Orchestration services. Each service takes port interfaces as constructor argume
 | `session_service.go` | `SessionService` | Start/end sessions, record actions, detect project root + agent |
 | `recap.go` | `RecapService` | Run all ingesters, normalize, deduplicate, sort, filter, summarize |
 | `noise_filter.go` | `NoiseFilter` | Three-level filter (verbose/moderate/aggressive) + user glob patterns |
-| `hook_service.go` | `HookService` | Hook pipeline: normalize → classify → policy → record |
+| `hook_service.go` | `HookService` | Hook pipeline: normalize → classify → policy → record; async capsule creation on session end |
 | `export_service.go` | `ExportService` | Chain-of-responsibility dispatch to format-specific exporters |
+| `capsule.go` | `CapsuleService` | Create capsules from sessions, find applicable by SCI similarity, build hook context |
 
 ### `adapter/`
 
@@ -159,7 +163,9 @@ Concrete implementations of port interfaces.
 
 | Package | Implements | Notes |
 |---------|-----------|-------|
-| `store/bbolt` | `SessionStore` | Single-file embedded KV, ACID transactions, 2s lock timeout |
+| `store/bbolt` | `SessionStore`, `CapsuleStore` | Single-file embedded KV, ACID transactions, 2s lock timeout; `capsules/` bucket auto-created on open |
+| `store/httpstore` | `SessionStore`, `CapsuleStore` | Read-only fallback when daemon holds lock; capsule reads delegate to `GET /api/v1/capsules` |
+| `capsule/similarity` | `SimilarityEvaluator` | Weighted scoring: branch (0.40), project (0.25), files Jaccard (0.20), agent (0.10), recency (0.05); threshold 0.55 |
 | `ingester/gitdiff` | `Ingester` | Parses `git diff --unified=5` + `git diff --stat` text output |
 | `ingester/lockfile` | `Ingester` | npm package-lock.json v2/v3 + yarn.lock v1 |
 | `ingester/shellhist` | `Ingester` | zsh extended history + bash timestamped history |
@@ -259,6 +265,9 @@ actions/
   <session-ulid>/
     <action-ulid>  →  ActionRequest JSON
 
+capsules/
+  <capsule-ulid>  →  Capsule JSON (SCI + artifact)
+
 config/
   active_session  →  <session-ulid> string
 ```
@@ -271,6 +280,38 @@ config/
 - **Actions sub-bucket:** each session gets a sub-bucket under `actions/<session_id>/`. Deleting a session deletes its entire actions sub-bucket in one atomic operation.
 
 ---
+
+## Data Flow: Context Capsule
+
+```
+── Session End ──────────────────────────────────────────────────
+POST /hooks/session-end
+    │
+    ├─1─▶ HookService.HandleSessionEnd()  → store.EndSession()
+    │
+    └─2─▶ goroutine: CapsuleService.CreateFromSession()
+           ├─▶ store.GetSession()          → session metadata (branch, project, agent)
+           ├─▶ store.GetActions()          → all recorded actions
+           ├─▶ extract mutation targets    → SurroundingContextInfo.Files
+           ├─▶ buildActionSummary()        → CapsuleArtifact.ActionSummary
+           └─▶ capsuleStore.SaveCapsule()  → capsules/ bucket in bbolt
+
+── Session Start ─────────────────────────────────────────────────
+sentinel-session-start.sh
+    │
+    ├─1─▶ start daemon on-demand
+    ├─2─▶ forward payload to /hooks/session-start
+    │
+    └─3─▶ timeout 5 sentinel capsule find --hook-output
+           ├─▶ detectBranchCLI() / detectProjectCLI()   → git subprocesses
+           ├─▶ CapsuleService.FindApplicable()
+           │    ├─▶ capsuleStore.FindCapsules(Project filter)
+           │    ├─▶ SimilarityEvaluator.Score() per candidate
+           │    └─▶ return capsules with score ≥ 0.55, sorted by score
+           ├─▶ CapsuleService.BuildHookContext()
+           │    → JSON: {"hookSpecificOutput": {"additionalContext": "..."}}
+           └─▶ stdout → Claude injects as additionalContext
+```
 
 ## ULID IDs
 

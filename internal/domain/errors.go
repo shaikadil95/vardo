@@ -16,4 +16,5 @@ var (
 	ErrDaemonNotRunning = errors.New("daemon is not running")
 	ErrHookTimeout      = errors.New("hook processing timed out")
 	ErrPIDStale         = errors.New("PID file is stale")
+	ErrCapsuleNotFound  = errors.New("capsule not found")
 )

@@ -191,6 +191,60 @@ func (s *Store) ClearActiveSession(_ context.Context) error {
 	return fmt.Errorf("cannot clear active session via REST API (daemon manages writes)")
 }
 
+// GetCapsule delegates to GET /api/v1/capsules/{id}.
+func (s *Store) GetCapsule(ctx context.Context, id string) (domain.Capsule, error) {
+	data, err := s.get(ctx, "/api/v1/capsules/"+id)
+	if err != nil {
+		if err == domain.ErrSessionNotFound {
+			return domain.Capsule{}, domain.ErrCapsuleNotFound
+		}
+		return domain.Capsule{}, err
+	}
+	var c domain.Capsule
+	if err := json.Unmarshal(data, &c); err != nil {
+		return domain.Capsule{}, fmt.Errorf("parsing capsule: %w", err)
+	}
+	return c, nil
+}
+
+// FindCapsules delegates to GET /api/v1/capsules with query params.
+func (s *Store) FindCapsules(ctx context.Context, filter domain.CapsuleFilter) ([]domain.Capsule, error) {
+	path := "/api/v1/capsules?"
+	if filter.Branch != "" {
+		path += "branch=" + filter.Branch + "&"
+	}
+	if filter.Project != "" {
+		path += "project=" + filter.Project + "&"
+	}
+	if filter.Agent != "" {
+		path += "agent=" + filter.Agent + "&"
+	}
+	if filter.Limit > 0 {
+		path += fmt.Sprintf("limit=%d&", filter.Limit)
+	}
+	data, err := s.get(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	var capsules []domain.Capsule
+	if err := json.Unmarshal(data, &capsules); err != nil {
+		return nil, fmt.Errorf("parsing capsules: %w", err)
+	}
+	return capsules, nil
+}
+
+func (s *Store) SaveCapsule(_ context.Context, _ domain.Capsule) error {
+	return fmt.Errorf("cannot save capsules via REST API (daemon manages writes)")
+}
+
+func (s *Store) DeleteCapsule(_ context.Context, _ string) error {
+	return fmt.Errorf("cannot delete capsules via REST API (daemon manages writes)")
+}
+
+func (s *Store) PruneCapsulesBefore(_ context.Context, _ time.Time) (int, error) {
+	return 0, fmt.Errorf("cannot prune capsules via REST API (daemon manages writes)")
+}
+
 // Close is a no-op for the HTTP store.
 func (s *Store) Close() error {
 	return nil

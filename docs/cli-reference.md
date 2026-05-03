@@ -499,6 +499,135 @@ Sessions are returned newest-first. Session IDs are [ULIDs](https://github.com/u
 
 ---
 
+## `sentinel capsule`
+
+Manage context capsules — self-contained bundles of a completed AI session used to bridge context between agents (e.g. Copilot CLI → Claude Code) or between sessions on the same branch.
+
+Capsules are created **automatically** when a session ends (via the `SessionEnd` hook). The `capsule` subcommands allow manual inspection and management.
+
+### `sentinel capsule list`
+
+```bash
+sentinel capsule list [flags]
+```
+
+**Flags**
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--branch` | (all) | Filter by branch name |
+| `--project` | (all) | Filter by project path |
+| `--agent` | (all) | Filter by agent name |
+| `--limit` | `20` | Maximum results |
+
+**Output**
+
+```
+01JSTK3M7N2P4Q6R8S0T1V2W3X  2026-05-03 10:22  claude    feat/auth
+01JSTH2L6M1N3P5Q7R9S0T1U2V  2026-05-02 22:15  copilot   feat/auth
+```
+
+---
+
+### `sentinel capsule show <id>`
+
+Show full details of a capsule as JSON.
+
+```bash
+sentinel capsule show 01JSTK3M7N2P4Q6R8S0T1V2W3X
+```
+
+**Output**
+
+```json
+{
+  "id": "01JSTK3M7N2P4Q6R8S0T1V2W3X",
+  "session_id": "...",
+  "created_at": "2026-05-03T10:22:00Z",
+  "artifact": {
+    "transcript_path": "/Users/you/.claude/projects/.../transcript.jsonl",
+    "action_summary": "Session (claude) on branch \"feat/auth\": 31 actions (24 mutations), 8 file(s) changed, 5 command(s) run. Ended 2026-05-03 10:22."
+  },
+  "sci": {
+    "branch": "feat/auth",
+    "project": "/Users/you/myproject",
+    "files": ["src/auth.ts", "src/middleware.ts"],
+    "agent": "claude",
+    "checkpoint": "a1b2c3d4"
+  }
+}
+```
+
+---
+
+### `sentinel capsule find`
+
+Find capsules applicable to the current context. With `--hook-output`, emits Claude Code `SessionStart` hook JSON.
+
+```bash
+sentinel capsule find [flags]
+```
+
+**Flags**
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--branch` | auto-detect | Override branch (detected via `git rev-parse --abbrev-ref HEAD`) |
+| `--project` | auto-detect | Override project path (detected via `git rev-parse --show-toplevel`) |
+| `--hook-output` | false | Emit Claude Code `SessionStart` hook JSON instead of human-readable output |
+
+**Human output**
+
+```
+01JSTK3M7N2P4Q6R8S0T1V2W3X  branch: feat/auth  agent: copilot
+  Session (copilot) on branch "feat/auth": 14 actions (10 mutations), 3 file(s) changed. Ended 2026-05-03 09:50.
+```
+
+**Hook output** (`--hook-output`) — printed to stdout, consumed by the `SessionStart` shell script:
+
+```json
+{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"Sentinel recording active | branch: feat/auth | Prior session context: Session (copilot) on branch \"feat/auth\": 14 actions (10 mutations), 3 file(s) changed. Ended 2026-05-03 09:50."}}
+```
+
+**Similarity scoring** — a capsule is activated when its score ≥ 0.55:
+
+| Signal | Weight | Condition |
+|--------|--------|-----------|
+| Branch match | 0.40 | Same non-empty branch name |
+| Project match | 0.25 | Same project root path |
+| File overlap | 0.20 | Jaccard(current.Files, capsule.Files) — 0.0 if both empty |
+| Agent match | 0.10 | Same agent identifier |
+| Recency | 0.05 | 1.0 if ended <1h ago; linear decay to 0.0 at 30 days |
+
+---
+
+### `sentinel capsule create`
+
+Manually create a capsule from a session (capsules are normally auto-created on session end).
+
+```bash
+sentinel capsule create --session <id> [--transcript <path>]
+```
+
+**Flags**
+
+| Flag | Required | Description |
+|------|----------|-------------|
+| `--session` | Yes | Session ID to encapsulate |
+| `--transcript` | No | Path to conversation transcript JSONL |
+
+---
+
+### `sentinel capsule delete <id>`
+
+Delete a capsule by ID.
+
+```bash
+sentinel capsule delete 01JSTK3M7N2P4Q6R8S0T1V2W3X
+```
+
+---
+
 ## `sentinel version`
 
 Print build information.

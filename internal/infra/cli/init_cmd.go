@@ -12,14 +12,32 @@ import (
 	"github.com/vardotech/sentinel/internal/domain"
 	"github.com/vardotech/sentinel/internal/infra/config"
 	"github.com/vardotech/sentinel/internal/infra/detector"
+	"github.com/vardotech/sentinel/internal/ui"
 )
+
+// agentEntry describes a known agent and whether sentinel init supports it.
+type agentEntry struct {
+	name      string // matches domain.Agent* constant
+	label     string // human-readable display name
+	supported bool   // false = shown but not configurable yet
+}
+
+// knownAgents is the ordered list shown in the init selector.
+// Add new agents here as support is implemented.
+var knownAgents = []agentEntry{
+	{domain.AgentClaudeCode, "Claude Code", true},
+	{domain.AgentCopilotCLI, "Copilot CLI", true},
+	{domain.AgentVSCode, "VS Code", false},
+	{domain.AgentCursor, "Cursor", false},
+}
 
 func newInitCmd(deps *Dependencies) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "init",
-		Short: "Initialize SentinelOS hooks for detected AI agents",
-		Long: `Detect installed AI agents and configure hook files so they forward
-actions to the SentinelOS daemon. Currently supports Claude Code and Copilot CLI.`,
+		Short: "Initialize SentinelOS hooks for AI agents",
+		Long: `Auto-detect installed AI agents and present an interactive selector to
+choose which ones to configure. Hook files are written so agents forward
+their actions to the SentinelOS daemon.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cwd, err := os.Getwd()
 			if err != nil {
@@ -33,38 +51,83 @@ actions to the SentinelOS daemon. Currently supports Claude Code and Copilot CLI
 			}
 			port := cfg.Hooks.Port
 
-			agents := detector.Detect(cwd)
-			if len(agents) == 0 {
-				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No AI agents detected. Nothing to configure.")
-				return nil
+			// Detect which agents are present in this environment.
+			detected := detector.Detect(cwd)
+			detectedByName := make(map[string]detector.DetectedAgent, len(detected))
+			for _, a := range detected {
+				detectedByName[a.Name] = a
 			}
 
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Detected agents:")
-			for _, a := range agents {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  • %s (confidence: %s, indicators: %s)\n",
-					a.Name, a.Confidence, strings.Join(a.Indicators, ", "))
+			// Build checkbox items: detected+supported agents are pre-selected.
+			items := buildAgentItems(detectedByName)
+
+			// Show interactive selector.
+			_, _ = fmt.Fprintln(cmd.OutOrStdout())
+			selected, err := ui.MultiSelect("SentinelOS — Configure Hooks", items)
+			if err != nil {
+				return fmt.Errorf("agent selection: %w", err)
 			}
 			_, _ = fmt.Fprintln(cmd.OutOrStdout())
 
-			for _, a := range agents {
-				switch a.Name {
+			// Configure each selected, supported agent.
+			anyConfigured := false
+			for i, item := range selected {
+				if !item.Selected || item.Disabled {
+					continue
+				}
+				entry := knownAgents[i]
+				switch entry.name {
 				case domain.AgentClaudeCode:
 					if err := setupClaudeCode(cmd, cwd, port); err != nil {
-						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  ✗ claude: %v\n", err)
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  ✗ %s: %v\n", entry.label, err)
+					} else {
+						anyConfigured = true
 					}
 				case domain.AgentCopilotCLI:
 					if err := setupCopilotCLI(cmd, cwd, port); err != nil {
-						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  ✗ copilot: %v\n", err)
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "  ✗ %s: %v\n", entry.label, err)
+					} else {
+						anyConfigured = true
 					}
-				default:
-					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  ⏭ %s: not yet supported by sentinel init\n", a.Name)
 				}
+			}
+
+			if !anyConfigured {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "No agents configured.")
 			}
 
 			return nil
 		},
 	}
 	return cmd
+}
+
+// buildAgentItems constructs the checkbox list for the init selector.
+// Detected agents that are also supported are pre-selected.
+func buildAgentItems(detected map[string]detector.DetectedAgent) []ui.CheckboxItem {
+	items := make([]ui.CheckboxItem, len(knownAgents))
+	for i, entry := range knownAgents {
+		item := ui.CheckboxItem{
+			Label:    entry.label,
+			Disabled: !entry.supported,
+		}
+		if a, ok := detected[entry.name]; ok {
+			item.Selected = entry.supported
+			item.Detail = buildDetectedDetail(a)
+		} else if !entry.supported {
+			item.Detail = "coming soon"
+		} else {
+			item.Detail = "not detected — configure manually"
+		}
+		items[i] = item
+	}
+	return items
+}
+
+// buildDetectedDetail formats the confidence and indicator list for display.
+func buildDetectedDetail(a detector.DetectedAgent) string {
+	indicators := strings.Join(a.Indicators, ", ")
+	return fmt.Sprintf("detected · %s · %s", a.Confidence, indicators)
 }
 
 // claudeHookScriptDir is the directory (relative to project root) where Claude Code
@@ -246,8 +309,8 @@ func setupClaudeCode(cmd *cobra.Command, projectRoot string, port int) error {
 //     (nohup sentinel serve, then polls /health up to 10 s).
 //  2. Forwards the hook payload (Claude's session JSON) to the daemon so it can
 //     create and record the session automatically.
-//  3. Writes a JSON additionalContext to stdout so Claude receives the active
-//     branch name at the top of the conversation — no manual annotation needed.
+//  3. Writes a JSON additionalContext to stdout — either a context capsule from a
+//     prior session on the same branch, or a branch-only fallback.
 //
 // The script is written to .claude/hooks/scripts/ and referenced from
 // settings.json as `bash .claude/hooks/scripts/sentinel-session-start.sh`.
@@ -256,7 +319,7 @@ func claudeSessionStartScript(port int) string {
 	return fmt.Sprintf(`#!/usr/bin/env bash
 # SentinelOS — Claude Code SessionStart
 # Starts the sentinel daemon on-demand, registers the session, and injects
-# branch context back into the conversation via additionalContext.
+# prior session context (Context Capsule) or branch info via additionalContext.
 set -uo pipefail
 
 PORT=%d
@@ -280,9 +343,20 @@ PAYLOAD=$(cat)
 echo "$PAYLOAD" | curl -sf -X POST "%s/hooks/session-start" \
   -H 'Content-Type: application/json' -d @- >/dev/null 2>&1 || true
 
-# Inject current branch into Claude's conversation context via stdout.
+# Inject context: try capsule find first, fall back to branch-only.
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-if [ -n "$BRANCH" ]; then
+HOOK_OUTPUT=""
+if command -v sentinel >/dev/null 2>&1; then
+  if command -v timeout >/dev/null 2>&1; then
+    HOOK_OUTPUT=$(timeout 5 sentinel capsule find --hook-output 2>/dev/null || true)
+  else
+    HOOK_OUTPUT=$(sentinel capsule find --hook-output 2>/dev/null || true)
+  fi
+fi
+
+if [ -n "$HOOK_OUTPUT" ]; then
+  echo "$HOOK_OUTPUT"
+elif [ -n "$BRANCH" ]; then
   echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Sentinel recording active | branch: ${BRANCH}\"}}"
 fi
 `, port, base)

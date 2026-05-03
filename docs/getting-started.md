@@ -97,8 +97,8 @@ Detected agents:
 ```
 
 And two bash scripts at `.claude/hooks/scripts/`:
-- `sentinel-session-start.sh` — starts the daemon on-demand if not running, registers the session, then injects `additionalContext` with the current branch name into Claude's conversation
-- `sentinel-session-end.sh` — forwards the session-end event to the daemon
+- `sentinel-session-start.sh` — starts the daemon on-demand if not running, registers the session, then runs `sentinel capsule find --hook-output` to inject prior session context as `additionalContext` (falls back to branch-name only when no applicable capsule exists)
+- `sentinel-session-end.sh` — forwards the session-end event to the daemon (which triggers async capsule creation for future sessions)
 
 **What gets written for Copilot CLI** — `.github/hooks/sentinel.json` + 4 shell scripts:
 ```json
@@ -126,7 +126,7 @@ After `sentinel init`, **just open your AI agent and start working.** The Sessio
 1. Checks if the sentinel daemon is running
 2. **If not**, launches `sentinel serve` as a detached background process and polls `/health` until ready (up to 10 s)
 3. Registers the new session with the daemon
-4. *(Claude Code only)* Injects the current git branch into Claude's context as `additionalContext` — you'll see it at the top of Claude's first response
+4. *(Claude Code only)* Runs `sentinel capsule find --hook-output` to look for prior sessions on the same branch. If a match is found (similarity score ≥ 0.55), Claude receives the prior session's action summary as `additionalContext` at the top of the conversation. Falls back to just the branch name when no applicable capsule exists.
 
 You should never need to run `sentinel serve` or `sentinel start` manually. If you prefer manual control, both commands still work:
 

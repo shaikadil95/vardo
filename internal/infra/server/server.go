@@ -20,6 +20,7 @@ type Server struct {
 	listener       net.Listener
 	handler        port.HookHandler
 	store          port.SessionStore
+	capsuleStore   port.CapsuleStore // optional; nil disables capsule endpoints
 	sessionCreator func(ctx context.Context, opts SessionCreateOptions) (domain.Session, error)
 	startTime      time.Time
 	version        string
@@ -62,6 +63,10 @@ func New(cfg Config, handler port.HookHandler, store port.SessionStore) *Server 
 	mux.HandleFunc("GET /api/v1/sessions/{id}/actions", s.handleGetActions)
 	mux.HandleFunc("GET /api/v1/sessions", s.handleListSessions)
 	mux.HandleFunc("POST /api/v1/sessions/{id}/end", s.handleEndSession)
+
+	// Capsule API
+	mux.HandleFunc("GET /api/v1/capsules", s.handleListCapsules)
+	mux.HandleFunc("GET /api/v1/capsules/{id}", s.handleGetCapsule)
 
 	// SSE event stream
 	mux.HandleFunc("GET /api/v1/events", s.EventBroker.handleSSE)
@@ -137,6 +142,13 @@ type SessionCreateOptions struct {
 // This is optional; the endpoint returns 501 when no creator is configured.
 func (s *Server) WithSessionCreator(f func(ctx context.Context, opts SessionCreateOptions) (domain.Session, error)) *Server {
 	s.sessionCreator = f
+	return s
+}
+
+// WithCapsuleStore attaches a CapsuleStore so the server can serve capsule API endpoints.
+// This is optional; capsule endpoints return 501 when no store is configured.
+func (s *Server) WithCapsuleStore(cs port.CapsuleStore) *Server {
+	s.capsuleStore = cs
 	return s
 }
 
