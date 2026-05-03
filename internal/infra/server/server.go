@@ -71,6 +71,9 @@ func New(cfg Config, handler port.HookHandler, store port.SessionStore) *Server 
 	// SSE event stream
 	mux.HandleFunc("GET /api/v1/events", s.EventBroker.handleSSE)
 
+	// Web UI — catch-all after all specific routes
+	s.mountUI(mux)
+
 	wrapped := chain(mux,
 		requestID,
 		recovery,

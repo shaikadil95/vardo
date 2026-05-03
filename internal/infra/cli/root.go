@@ -101,6 +101,11 @@ then presents structured session summaries and exports.`,
 		rootCmd.AddCommand(newInitCmd(deps))
 	}
 
+	// ui — open web dashboard in browser.
+	if deps != nil && deps.Config != nil {
+		rootCmd.AddCommand(newUICmd(deps))
+	}
+
 	return rootCmd
 }
 

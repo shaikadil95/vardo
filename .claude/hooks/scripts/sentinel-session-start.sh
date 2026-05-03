@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SentinelOS — Claude Code SessionStart
 # Starts the sentinel daemon on-demand, registers the session, and injects
-# branch context back into the conversation via additionalContext.
+# prior session context (Context Capsule) or branch info via additionalContext.
 set -uo pipefail
 
 PORT=7437
@@ -25,8 +25,19 @@ PAYLOAD=$(cat)
 echo "$PAYLOAD" | curl -sf -X POST "http://localhost:7437/hooks/session-start" \
   -H 'Content-Type: application/json' -d @- >/dev/null 2>&1 || true
 
-# Inject current branch into Claude's conversation context via stdout.
+# Inject context: try capsule find first, fall back to branch-only.
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-if [ -n "$BRANCH" ]; then
+HOOK_OUTPUT=""
+if command -v sentinel >/dev/null 2>&1; then
+  if command -v timeout >/dev/null 2>&1; then
+    HOOK_OUTPUT=$(timeout 5 sentinel capsule find --hook-output 2>/dev/null || true)
+  else
+    HOOK_OUTPUT=$(sentinel capsule find --hook-output 2>/dev/null || true)
+  fi
+fi
+
+if [ -n "$HOOK_OUTPUT" ]; then
+  echo "$HOOK_OUTPUT"
+elif [ -n "$BRANCH" ]; then
   echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Sentinel recording active | branch: ${BRANCH}\"}}"
 fi
