@@ -304,13 +304,11 @@ func setupClaudeCode(cmd *cobra.Command, projectRoot string, port int) error {
 
 // claudeSessionStartScript returns the bash session-start hook for Claude Code.
 //
-// It performs three jobs:
+// It performs two jobs:
 //  1. Starts the sentinel daemon on-demand if it is not already running
 //     (nohup sentinel serve, then polls /health up to 10 s).
 //  2. Forwards the hook payload (Claude's session JSON) to the daemon so it can
 //     create and record the session automatically.
-//  3. Writes a JSON additionalContext to stdout — either a context capsule from a
-//     prior session on the same branch, or a branch-only fallback.
 //
 // The script is written to .claude/hooks/scripts/ and referenced from
 // settings.json as `bash .claude/hooks/scripts/sentinel-session-start.sh`.
@@ -318,8 +316,7 @@ func claudeSessionStartScript(port int) string {
 	base := fmt.Sprintf("http://localhost:%d", port)
 	return fmt.Sprintf(`#!/usr/bin/env bash
 # SentinelOS — Claude Code SessionStart
-# Starts the sentinel daemon on-demand, registers the session, and injects
-# prior session context (Context Capsule) or branch info via additionalContext.
+# Starts the sentinel daemon on-demand and registers the session.
 set -uo pipefail
 
 PORT=%d
@@ -343,20 +340,8 @@ PAYLOAD=$(cat)
 echo "$PAYLOAD" | curl -sf -X POST "%s/hooks/session-start" \
   -H 'Content-Type: application/json' -d @- >/dev/null 2>&1 || true
 
-# Inject context: try capsule find first, fall back to branch-only.
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
-HOOK_OUTPUT=""
-if command -v sentinel >/dev/null 2>&1; then
-  if command -v timeout >/dev/null 2>&1; then
-    HOOK_OUTPUT=$(timeout 5 sentinel capsule find --hook-output 2>/dev/null || true)
-  else
-    HOOK_OUTPUT=$(sentinel capsule find --hook-output 2>/dev/null || true)
-  fi
-fi
-
-if [ -n "$HOOK_OUTPUT" ]; then
-  echo "$HOOK_OUTPUT"
-elif [ -n "$BRANCH" ]; then
+if [ -n "$BRANCH" ]; then
   echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Sentinel recording active | branch: ${BRANCH}\"}}"
 fi
 `, port, base)

@@ -126,7 +126,7 @@ func (m *hookMockPolicy) Evaluate(_ context.Context, _ domain.ActionRequest) (do
 // --- helpers ---
 
 func newTestHookService(store port.SessionStore, norm port.Normalizer, pol port.PolicyEvaluator) *HookService {
-	return NewHookService(store, norm, pol, hook.New(), nil)
+	return NewHookService(store, norm, pol, hook.New())
 }
 
 func bashEvent() domain.HookEvent {

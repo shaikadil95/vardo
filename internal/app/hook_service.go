@@ -18,24 +18,20 @@ type HookService struct {
 	normalizer port.Normalizer
 	policy     port.PolicyEvaluator
 	ingester   *hookIngester.Normalizer
-	capsuleSvc *CapsuleService // optional; nil disables capsule creation on session end
 }
 
 // NewHookService creates a HookService with the given dependencies.
-// Pass nil for capsuleSvc to disable automatic capsule creation.
 func NewHookService(
 	store port.SessionStore,
 	normalizer port.Normalizer,
 	policy port.PolicyEvaluator,
 	ingester *hookIngester.Normalizer,
-	capsuleSvc *CapsuleService,
 ) *HookService {
 	return &HookService{
 		store:      store,
 		normalizer: normalizer,
 		policy:     policy,
 		ingester:   ingester,
-		capsuleSvc: capsuleSvc,
 	}
 }
 
@@ -158,17 +154,5 @@ func (h *HookService) HandleSessionEnd(ctx context.Context, event domain.HookEve
 		return fmt.Errorf("ending session: %w", err)
 	}
 	_ = h.store.ClearActiveSession(ctx)
-
-	// Async capsule creation — non-blocking, fail-silent.
-	// context.Background() is used because the request context will be cancelled
-	// after this handler returns.
-	if h.capsuleSvc != nil {
-		capturedID := sessionID
-		capturedTranscript := event.TranscriptPath
-		go func() {
-			_, _ = h.capsuleSvc.CreateFromSession(context.Background(), capturedID, capturedTranscript)
-		}()
-	}
-
 	return nil
 }

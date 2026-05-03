@@ -2,14 +2,12 @@ import { route, navigate } from './router.js'
 import { api } from './api.js'
 import { SessionsView }       from './views/sessions.js'
 import { SessionDetailView }  from './views/session-detail.js'
-import { CapsulesView }       from './views/capsules.js'
 
 const content = document.getElementById('main-content')
 
 // ── Routes ──────────────────────────────────────────────────
 route('/sessions',     () => mount(SessionsView))
 route('/sessions/:id', ({ id }) => mount(SessionDetailView, { id }))
-route('/capsules',     () => mount(CapsulesView))
 route('/live',         () => mountStub('Live Feed', 'Real-time SSE event feed is coming in Phase 3.'))
 
 function mount(View, params) {

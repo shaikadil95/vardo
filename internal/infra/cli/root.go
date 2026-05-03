@@ -91,11 +91,6 @@ then presents structured session summaries and exports.`,
 		rootCmd.AddCommand(newRestartCmd(deps.Config))
 	}
 
-	// capsule — manage context capsules.
-	if deps != nil && deps.CapsuleService != nil {
-		rootCmd.AddCommand(newCapsuleCmd(deps.CapsuleService))
-	}
-
 	// init — one-time configuration wizard.
 	if deps != nil {
 		rootCmd.AddCommand(newInitCmd(deps))
@@ -114,7 +109,6 @@ type Dependencies struct {
 	SessionService *app.SessionService
 	RecapService   *app.RecapService
 	ExportService  *app.ExportService
-	CapsuleService *app.CapsuleService
 	CommitGen      port.CommitMessageGenerator
 	Store          port.SessionStore
 	Config         *config.Config
