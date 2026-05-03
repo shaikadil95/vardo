@@ -10,6 +10,7 @@ type Session struct {
 	Agent      string       `json:"agent"`
 	Checkpoint string       `json:"checkpoint"` // Git SHA at session start
 	Project    string       `json:"project"`    // Project root path
+	Branch     string       `json:"branch"`     // Git branch at session start
 	Stats      SessionStats `json:"stats"`
 }
 
@@ -47,6 +48,7 @@ type SessionStats struct {
 type SessionFilter struct {
 	Agent   string     // Filter by agent name
 	Project string     // Filter by project path
+	Branch  string     // Filter by git branch name
 	Since   *time.Time // Only sessions started after this time
 	Before  *time.Time // Only sessions started before this time
 	Limit   int        // Maximum results (0 = no limit)

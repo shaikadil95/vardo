@@ -324,6 +324,56 @@ func TestStoreLocked(t *testing.T) {
 	}
 }
 
+func TestListSessions_FilterByBranch(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	sessions := []domain.Session{
+		{ID: domain.NewID(), StartedAt: time.Now().UTC(), Agent: "claude", Branch: "feature/auth"},
+		{ID: domain.NewID(), StartedAt: time.Now().UTC(), Agent: "claude", Branch: "feature/auth"},
+		{ID: domain.NewID(), StartedAt: time.Now().UTC(), Agent: "claude", Branch: "main"},
+	}
+	for _, s := range sessions {
+		mustCreateSession(t, store, ctx, s)
+	}
+
+	got, err := store.ListSessions(ctx, domain.SessionFilter{Branch: "feature/auth"})
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	if len(got) != 2 {
+		t.Errorf("expected 2 sessions on feature/auth, got %d", len(got))
+	}
+	for _, s := range got {
+		if s.Branch != "feature/auth" {
+			t.Errorf("unexpected branch %q in results", s.Branch)
+		}
+	}
+}
+
+func TestSession_BranchRoundTrips(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	id := domain.NewID()
+	original := domain.Session{
+		ID:        id,
+		StartedAt: time.Now().UTC(),
+		Agent:     "claude",
+		Branch:    "feature/my-feature",
+		Project:   "/my/project",
+	}
+	mustCreateSession(t, store, ctx, original)
+
+	got, err := store.GetSession(ctx, id)
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if got.Branch != "feature/my-feature" {
+		t.Errorf("Branch = %q, want %q", got.Branch, "feature/my-feature")
+	}
+}
+
 // BenchmarkRecordAction measures bbolt write latency.
 // Note: bbolt fsync per transaction yields ~3-5ms on macOS (expected).
 // The PRD's <1ms budget is met architecturally: hook responses are sent

@@ -37,6 +37,7 @@ sentinel start [flags]
 |------|------|---------|-------------|
 | `--agent` | string | auto-detect | Override agent name (`claude`, `copilot`, `cursor`, `vscode`) |
 | `--project` | string | auto-detect | Override project root directory path |
+| `--branch` | string | auto-detect | Override git branch name (detected via `git rev-parse --abbrev-ref HEAD`) |
 
 **Output (first run — daemon not yet running)**
 
@@ -150,6 +151,7 @@ Then: normalizes risk levels → deduplicates (same target + action type within 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--session` | string | active session | Session ID to recap |
+| `--branch` | string | — | Aggregate **all sessions on this branch** into one recap. Uses the earliest session's checkpoint as the git diff baseline, giving the full picture since branch cut. The footer suggests the `sentinel commit --branch` command. |
 
 **Source authority (deduplication)**
 
@@ -380,6 +382,7 @@ sentinel commit [session-id] [flags]
 
 | Flag | Default | Description |
 |------|---------|-------------|
+| `--branch` | — | Aggregate all sessions on this branch and generate a PR-ready message covering the full feature |
 | `--apply` | false | Run `git add -A && git commit -m <message>` in the project root |
 | `--clipboard` | false | Copy the message to system clipboard |
 
@@ -433,6 +436,7 @@ sentinel history [flags]
 |------|---------|-------------|
 | `--limit` | `10` | Maximum number of sessions to show |
 | `--agent` | (all) | Filter sessions by agent name |
+| `--branch` | (all) | Filter sessions by git branch name |
 
 **Output**
 

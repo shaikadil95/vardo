@@ -40,6 +40,10 @@ func (s *SessionService) StartSession(ctx context.Context, opts StartOptions) (d
 	if agent == "" {
 		agent = detectAgent()
 	}
+	branch := opts.Branch
+	if branch == "" {
+		branch = detectBranch(projectRoot)
+	}
 
 	session := domain.Session{
 		ID:         domain.NewID(),
@@ -47,6 +51,7 @@ func (s *SessionService) StartSession(ctx context.Context, opts StartOptions) (d
 		StartedAt:  time.Now(),
 		Agent:      agent,
 		Checkpoint: headSHA,
+		Branch:     branch,
 	}
 
 	if err := s.store.CreateSession(ctx, session); err != nil {
@@ -123,6 +128,7 @@ func (s *SessionService) RecordAction(ctx context.Context, sessionID string, act
 type StartOptions struct {
 	ProjectRoot string // Override auto-detection
 	Agent       string // Override agent detection
+	Branch      string // Override branch detection
 }
 
 // detectProjectRoot finds the git repository root.
@@ -144,6 +150,21 @@ func getGitHEAD(dir string) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// detectBranch returns the current git branch, or empty string in detached HEAD state.
+func detectBranch(dir string) string {
+	cmd := exec.Command("git", "rev-parse", "--abbrev-ref", "HEAD")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	branch := strings.TrimSpace(string(out))
+	if branch == "HEAD" { // detached HEAD
+		return ""
+	}
+	return branch
 }
 
 // detectAgent looks for known agent indicators.

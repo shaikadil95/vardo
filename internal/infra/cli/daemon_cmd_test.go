@@ -119,7 +119,7 @@ func TestCreateSessionViaAPI_Success(t *testing.T) {
 		t.Fatalf("parsing test server port: %v", err)
 	}
 
-	got, err := createSessionViaAPI(context.Background(), port, "claude", "/tmp/proj")
+	got, err := createSessionViaAPI(context.Background(), port, "claude", "/tmp/proj", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -145,14 +145,14 @@ func TestCreateSessionViaAPI_APIError(t *testing.T) {
 		t.Fatalf("parsing test server port: %v", err)
 	}
 
-	_, err := createSessionViaAPI(context.Background(), port, "", "")
+	_, err := createSessionViaAPI(context.Background(), port, "", "", "")
 	if err == nil {
 		t.Fatal("expected error from API error envelope, got nil")
 	}
 }
 
 func TestCreateSessionViaAPI_ServerDown(t *testing.T) {
-	_, err := createSessionViaAPI(context.Background(), 19998, "", "")
+	_, err := createSessionViaAPI(context.Background(), 19998, "", "", "")
 	if err == nil {
 		t.Fatal("expected connection error, got nil")
 	}

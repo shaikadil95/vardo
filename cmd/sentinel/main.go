@@ -109,10 +109,11 @@ func main() {
 				Mode:    cfg.Hooks.Mode,
 				Version: "dev",
 			}, hookSvc, boltStore).
-				WithSessionCreator(func(ctx context.Context, agent, project string) (domain.Session, error) {
+				WithSessionCreator(func(ctx context.Context, opts server.SessionCreateOptions) (domain.Session, error) {
 					return sessionSvc.StartSession(ctx, app.StartOptions{
-						Agent:       agent,
-						ProjectRoot: project,
+						Agent:       opts.Agent,
+						ProjectRoot: opts.Project,
+						Branch:      opts.Branch,
 					})
 				})
 		}

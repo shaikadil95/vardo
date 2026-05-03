@@ -22,6 +22,7 @@ import (
 func newStartCmd(cfg *config.Config, closeStore func() error) *cobra.Command {
 	var agent string
 	var projectRoot string
+	var branch string
 
 	cmd := &cobra.Command{
 		Use:   "start",
@@ -66,13 +67,14 @@ To stop the daemon, run:       sentinel stop`,
 			}
 
 			// Create a new session via the daemon's REST API.
-			session, err := createSessionViaAPI(cmd.Context(), port, agent, projectRoot)
+			session, err := createSessionViaAPI(cmd.Context(), port, agent, projectRoot, branch)
 			if err != nil {
 				return fmt.Errorf("creating session: %w", err)
 			}
 
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Session started: %s\n", session.ID)
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Project:    %s\n", session.Project)
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Branch:     %s\n", session.Branch)
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Agent:      %s\n", session.Agent)
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Checkpoint: %s\n", truncSHA(session.Checkpoint))
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  Daemon:     http://localhost:%d\n", port)
@@ -82,6 +84,7 @@ To stop the daemon, run:       sentinel stop`,
 
 	cmd.Flags().StringVar(&agent, "agent", "", "Agent identifier (auto-detected if empty)")
 	cmd.Flags().StringVar(&projectRoot, "project", "", "Project root (auto-detected if empty)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Git branch (auto-detected if empty)")
 
 	return cmd
 }
@@ -149,12 +152,13 @@ func waitForHealth(ctx context.Context, port int, maxWait time.Duration) error {
 }
 
 // createSessionViaAPI calls POST /api/v1/sessions on the daemon.
-func createSessionViaAPI(ctx context.Context, port int, agent, project string) (domain.Session, error) {
+func createSessionViaAPI(ctx context.Context, port int, agent, project, branch string) (domain.Session, error) {
 	url := fmt.Sprintf("http://localhost:%d/api/v1/sessions", port)
 
 	reqBody := map[string]string{
 		"agent":   agent,
 		"project": project,
+		"branch":  branch,
 	}
 	buf, err := json.Marshal(reqBody)
 	if err != nil {

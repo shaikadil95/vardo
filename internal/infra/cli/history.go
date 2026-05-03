@@ -14,6 +14,7 @@ import (
 func newHistoryCmd(svc *app.SessionService) *cobra.Command {
 	var limit int
 	var agent string
+	var branch string
 
 	cmd := &cobra.Command{
 		Use:   "history",
@@ -21,8 +22,9 @@ func newHistoryCmd(svc *app.SessionService) *cobra.Command {
 		Long:  "Show a table of recent recording sessions with their status and stats.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			filter := domain.SessionFilter{
-				Limit: limit,
-				Agent: agent,
+				Limit:  limit,
+				Agent:  agent,
+				Branch: branch,
 			}
 
 			sessions, err := svc.ListSessions(cmd.Context(), filter)
@@ -43,6 +45,7 @@ func newHistoryCmd(svc *app.SessionService) *cobra.Command {
 
 	cmd.Flags().IntVar(&limit, "limit", 10, "Maximum number of sessions to show")
 	cmd.Flags().StringVar(&agent, "agent", "", "Filter by agent name")
+	cmd.Flags().StringVar(&branch, "branch", "", "Filter by git branch name")
 	return cmd
 }
 

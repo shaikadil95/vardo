@@ -36,6 +36,8 @@ func NewRecapService(store port.SessionStore, normalizer port.Normalizer, ingest
 // RecapResult holds the output of a recap operation.
 type RecapResult struct {
 	Session      domain.Session
+	Branch       string // set when the recap spans a branch (RecapBranch)
+	SessionCount int    // number of sessions aggregated; 1 for single-session recap
 	Actions      []domain.ActionRequest
 	Summary      RecapSummary
 	Duration     time.Duration
@@ -156,11 +158,131 @@ func (r *RecapService) Recap(ctx context.Context, sessionID string) (*RecapResul
 
 	return &RecapResult{
 		Session:      session,
+		SessionCount: 1,
 		Actions:      allActions,
 		Summary:      summary,
 		Duration:     duration,
 		IngestErrors: ingestErrors,
 	}, nil
+}
+
+// RecapBranch aggregates all sessions on a branch into a single recap.
+// It uses the earliest checkpoint across all sessions as the git diff baseline,
+// giving the full picture of what changed since the branch was cut.
+func (r *RecapService) RecapBranch(ctx context.Context, branch string) (*RecapResult, error) {
+	sessions, err := r.store.ListSessions(ctx, domain.SessionFilter{Branch: branch})
+	if err != nil {
+		return nil, fmt.Errorf("listing sessions for branch %q: %w", branch, err)
+	}
+	if len(sessions) == 0 {
+		return nil, fmt.Errorf("no sessions found for branch %q", branch)
+	}
+
+	// Sort ascending so earliest session is first.
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].StartedAt.Before(sessions[j].StartedAt)
+	})
+
+	earliest := sessions[0]
+	latest := sessions[len(sessions)-1]
+
+	// Aggregate stored (hook-captured) actions across all sessions.
+	var allActions []domain.ActionRequest
+	var ingestErrors []IngestError
+	for _, s := range sessions {
+		stored, err := r.store.GetActions(ctx, s.ID)
+		if err != nil {
+			ingestErrors = append(ingestErrors, IngestError{
+				Ingester: "store",
+				Err:      fmt.Errorf("session %s: %w", s.ID, err),
+			})
+			continue
+		}
+		allActions = append(allActions, stored...)
+	}
+
+	// Build inputs using the full branch window.
+	// Git diff: from earliest checkpoint (branch cut) to HEAD.
+	// Shell history: from earliest session start to now.
+	inputs := r.buildBranchInputs(earliest)
+
+	for i, ingester := range r.ingesters {
+		for _, input := range inputs {
+			actions, err := ingester.Ingest(ctx, input)
+			if err != nil {
+				if !isTypeMismatch(err) {
+					ingestErrors = append(ingestErrors, IngestError{
+						Ingester: fmt.Sprintf("ingester-%d", i),
+						Err:      err,
+					})
+				}
+				continue
+			}
+			// Tag all ingested actions with the earliest session ID for dedup.
+			for j := range actions {
+				actions[j].SessionID = earliest.ID
+			}
+			allActions = append(allActions, actions...)
+		}
+	}
+
+	// Normalize, deduplicate, sort, filter.
+	for i := range allActions {
+		if r.normalizer != nil {
+			_ = r.normalizer.Normalize(ctx, &allActions[i])
+		}
+	}
+	allActions = r.deduplicate(allActions)
+	sort.Slice(allActions, func(i, j int) bool {
+		return allActions[i].Timestamp.Before(allActions[j].Timestamp)
+	})
+	if r.filter != nil {
+		allActions = r.filter.Filter(allActions)
+	}
+
+	// Total duration: from earliest start to latest end (or now).
+	endTime := time.Now()
+	if latest.EndedAt != nil {
+		endTime = *latest.EndedAt
+	}
+	totalDuration := endTime.Sub(earliest.StartedAt)
+
+	return &RecapResult{
+		Session:      latest, // most recent session as representative
+		Branch:       branch,
+		SessionCount: len(sessions),
+		Actions:      allActions,
+		Summary:      r.buildSummary(allActions),
+		Duration:     totalDuration,
+		IngestErrors: ingestErrors,
+	}, nil
+}
+
+// buildBranchInputs builds raw inputs scoped to the full branch window.
+func (r *RecapService) buildBranchInputs(earliest domain.Session) []domain.RawInput {
+	var inputs []domain.RawInput
+
+	if earliest.Project != "" {
+		diffText, statText, err := GetGitDiff(earliest.Project, earliest.Checkpoint)
+		if err == nil && (diffText != "" || statText != "") {
+			inputs = append(inputs, domain.GitDiffInput{
+				DiffText: diffText,
+				StatText: statText,
+				FromRef:  earliest.Checkpoint,
+			})
+		}
+		if input := r.discoverLockfile(earliest.Project); input != nil {
+			inputs = append(inputs, *input)
+		}
+	}
+
+	inputs = append(inputs, &domain.ShellHistoryInput{
+		SessionStart: earliest.StartedAt.Unix(),
+		SessionEnd:   0, // 0 = now
+		Shell:        "zsh",
+	})
+
+	return inputs
 }
 
 // buildInputs creates RawInput values by probing what data is available.

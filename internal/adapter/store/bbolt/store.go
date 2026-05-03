@@ -366,6 +366,9 @@ func matchesFilter(session domain.Session, filter domain.SessionFilter) bool {
 	if filter.Project != "" && session.Project != filter.Project {
 		return false
 	}
+	if filter.Branch != "" && session.Branch != filter.Branch {
+		return false
+	}
 	if filter.Since != nil && session.StartedAt.Before(*filter.Since) {
 		return false
 	}

@@ -44,11 +44,22 @@ domain → port → app → adapter → infra
   - `commit/` — Conventional Commits message generator.
 - **`internal/infra/`** — I/O boundary:
   - `server/` — Go 1.22+ `net/http` HTTP daemon. `hooks.go` receives `POST /hooks/*` from agents; `api.go` serves `GET|POST /api/v1/*`; `sse.go` streams real-time events to IDE extensions.
-  - `cli/` — Cobra commands (`start`, `end`, `recap`, `serve`, `init`, `export`, `commit`, `history`).
+  - `cli/` — Cobra commands (`start`, `end`, `recap`, `serve`, `stop`, `restart`, `init`, `export`, `commit`, `history`). `start` auto-launches the daemon if not running (polls `/health`), then creates a session via `POST /api/v1/sessions`. `stop`/`restart` manage the daemon lifecycle via PID file + SIGTERM.
   - `config/` — TOML config via koanf with defaults.
   - `detector/` — detects which agent/IDE is running (Claude Code, Copilot CLI, VS Code, Cursor).
-- **`ui/`** — terminal rendering with lipgloss (color palette, recap view).
-- **`cmd/sentinel/main.go`** — entry point; wires all dependencies via manual injection.
+- **`internal/ui/`** — terminal rendering with lipgloss (color palette, recap view).
+- **`cmd/sentinel/main.go`** — entry point; wires all dependencies via manual injection. If bbolt is locked (daemon running), falls back to `httpstore` for read-only REST access.
+
+## Branch-level Session Grouping
+
+`domain.Session` carries a `Branch` field (auto-detected via `git rev-parse --abbrev-ref HEAD` at session start, detached HEAD → `""`). This enables multi-session aggregation across a feature branch:
+
+- `sentinel recap --branch <name>` → `RecapService.RecapBranch`: lists all sessions on the branch, aggregates hook-captured actions from all of them, runs one git diff from the **earliest checkpoint** (branch cut) to HEAD, deduplicates, and returns a unified `RecapResult` with `Branch` and `SessionCount` set.
+- `sentinel commit --branch <name>` → aggregates actions from all branch sessions for a PR-quality commit message.
+- `sentinel history --branch <name>` → filters the session list.
+- `SessionFilter.Branch` is forwarded through bbolt (`matchesFilter`) and httpstore (`branch=` query param) and the server API (`GET /api/v1/sessions?branch=`, `POST /api/v1/sessions` body).
+
+**Known limitation (backlog):** Branch is a snapshot at session start. If the developer switches branches mid-session, the session stays tagged on the original branch. Fix: opt-in `post-checkout` git hook to auto-rotate sessions on branch switch (check `$3 == 1`).
 
 ## Key Design Constraints
 

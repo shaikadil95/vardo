@@ -21,13 +21,18 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Agent   string `json:"agent"`
 		Project string `json:"project"`
+		Branch  string `json:"branch"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "invalid request body")
 		return
 	}
 
-	session, err := s.sessionCreator(r.Context(), req.Agent, req.Project)
+	session, err := s.sessionCreator(r.Context(), SessionCreateOptions{
+		Agent:   req.Agent,
+		Project: req.Project,
+		Branch:  req.Branch,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "CREATE_ERROR", err.Error())
 		return
@@ -40,6 +45,7 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 	filter := domain.SessionFilter{
 		Agent:   r.URL.Query().Get("agent"),
 		Project: r.URL.Query().Get("project"),
+		Branch:  r.URL.Query().Get("branch"),
 	}
 	if l := r.URL.Query().Get("limit"); l != "" {
 		limit, _ := strconv.Atoi(l)

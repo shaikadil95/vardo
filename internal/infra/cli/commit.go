@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/vardotech/sentinel/internal/app"
+	"github.com/vardotech/sentinel/internal/domain"
 	"github.com/vardotech/sentinel/internal/port"
 )
 
@@ -15,40 +16,67 @@ func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen p
 	var apply bool
 	var clipboard bool
 	var sessionFlag string
+	var branch string
 
 	cmd := &cobra.Command{
 		Use:   "commit [session-id]",
 		Short: "Generate a commit message from session actions",
-		Long:  "Generate a Conventional Commits formatted commit message from the actions recorded in a session.",
-		Args:  cobra.MaximumNArgs(1),
+		Long: `Generate a Conventional Commits formatted commit message from the actions recorded in a session.
+
+Use --branch to aggregate all sessions on a git branch and generate a PR-ready message
+covering everything that changed across the full branch.`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
 
-			// Resolve session ID: --session flag > positional arg > active session.
-			sessionID := sessionFlag
-			if sessionID == "" && len(args) > 0 {
-				sessionID = args[0]
-			}
-			if sessionID == "" {
-				activeID, err := sessionSvc.GetActiveSessionID(ctx)
+			var session domain.Session
+			var actions []domain.ActionRequest
+
+			if branch != "" {
+				// Branch mode: aggregate all sessions on the branch.
+				sessions, err := sessionSvc.ListSessions(ctx, domain.SessionFilter{Branch: branch})
 				if err != nil {
-					return fmt.Errorf("looking up active session: %w", err)
+					return fmt.Errorf("listing sessions for branch %q: %w", branch, err)
 				}
-				if activeID == "" {
-					return fmt.Errorf("no active session; provide a session ID or start a session first")
+				if len(sessions) == 0 {
+					return fmt.Errorf("no sessions found for branch %q", branch)
 				}
-				sessionID = activeID
-			}
+				// Use the most recent session as representative.
+				session = sessions[0]
+				for _, s := range sessions {
+					acts, err := store.GetActions(ctx, s.ID)
+					if err != nil {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: getting actions for session %s: %v\n", s.ID, err)
+						continue
+					}
+					actions = append(actions, acts...)
+				}
+			} else {
+				// Single-session mode.
+				sessionID := sessionFlag
+				if sessionID == "" && len(args) > 0 {
+					sessionID = args[0]
+				}
+				if sessionID == "" {
+					activeID, err := sessionSvc.GetActiveSessionID(ctx)
+					if err != nil {
+						return fmt.Errorf("looking up active session: %w", err)
+					}
+					if activeID == "" {
+						return fmt.Errorf("no active session; provide a session ID or start a session first")
+					}
+					sessionID = activeID
+				}
 
-			// Load session and actions.
-			session, err := sessionSvc.GetSession(ctx, sessionID)
-			if err != nil {
-				return fmt.Errorf("getting session: %w", err)
-			}
-
-			actions, err := store.GetActions(ctx, sessionID)
-			if err != nil {
-				return fmt.Errorf("getting actions: %w", err)
+				var err error
+				session, err = sessionSvc.GetSession(ctx, sessionID)
+				if err != nil {
+					return fmt.Errorf("getting session: %w", err)
+				}
+				actions, err = store.GetActions(ctx, sessionID)
+				if err != nil {
+					return fmt.Errorf("getting actions: %w", err)
+				}
 			}
 
 			// Generate commit message.
@@ -85,6 +113,7 @@ func newCommitCmd(sessionSvc *app.SessionService, store port.SessionStore, gen p
 	}
 
 	cmd.Flags().StringVar(&sessionFlag, "session", "", "Session ID (defaults to active session)")
+	cmd.Flags().StringVar(&branch, "branch", "", "Aggregate all sessions on this branch for a PR-ready message")
 	cmd.Flags().BoolVar(&apply, "apply", false, "Stage all changes and commit with the generated message")
 	cmd.Flags().BoolVar(&clipboard, "clipboard", false, "Copy the commit message to clipboard")
 

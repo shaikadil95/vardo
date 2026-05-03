@@ -20,7 +20,7 @@ type Server struct {
 	listener       net.Listener
 	handler        port.HookHandler
 	store          port.SessionStore
-	sessionCreator func(ctx context.Context, agent, project string) (domain.Session, error)
+	sessionCreator func(ctx context.Context, opts SessionCreateOptions) (domain.Session, error)
 	startTime      time.Time
 	version        string
 	mode           string
@@ -126,9 +126,16 @@ func (s *Server) ListenAddr() string {
 	return s.listener.Addr().String()
 }
 
+// SessionCreateOptions carries the fields from POST /api/v1/sessions.
+type SessionCreateOptions struct {
+	Agent   string
+	Project string
+	Branch  string
+}
+
 // WithSessionCreator attaches a callback the server uses for POST /api/v1/sessions.
 // This is optional; the endpoint returns 501 when no creator is configured.
-func (s *Server) WithSessionCreator(f func(ctx context.Context, agent, project string) (domain.Session, error)) *Server {
+func (s *Server) WithSessionCreator(f func(ctx context.Context, opts SessionCreateOptions) (domain.Session, error)) *Server {
 	s.sessionCreator = f
 	return s
 }

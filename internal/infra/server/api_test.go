@@ -19,9 +19,9 @@ func TestCreateSession(t *testing.T) {
 		Project: "/my/project",
 	}
 
-	creator := func(_ context.Context, agent, project string) (domain.Session, error) {
-		want.Agent = agent
-		want.Project = project
+	creator := func(_ context.Context, opts SessionCreateOptions) (domain.Session, error) {
+		want.Agent = opts.Agent
+		want.Project = opts.Project
 		return want, nil
 	}
 
@@ -62,8 +62,8 @@ func TestCreateSession_NoCreator(t *testing.T) {
 // TestCreateSession_EmptyBody verifies that an empty body results in a session
 // with empty agent/project strings (not an error).
 func TestCreateSession_EmptyBody(t *testing.T) {
-	creator := func(_ context.Context, agent, project string) (domain.Session, error) {
-		return domain.Session{ID: "sess-empty", Agent: agent, Project: project}, nil
+	creator := func(_ context.Context, opts SessionCreateOptions) (domain.Session, error) {
+		return domain.Session{ID: "sess-empty", Agent: opts.Agent, Project: opts.Project}, nil
 	}
 	srv := newTestServerWithStore(&mockHandler{}, &mockStore{}).
 		WithSessionCreator(creator)

@@ -97,6 +97,9 @@ func (s *Store) ListSessions(ctx context.Context, filter domain.SessionFilter) (
 	if filter.Project != "" {
 		path += "project=" + filter.Project + "&"
 	}
+	if filter.Branch != "" {
+		path += "branch=" + filter.Branch + "&"
+	}
 	if filter.Limit > 0 {
 		path += fmt.Sprintf("limit=%d&", filter.Limit)
 	}

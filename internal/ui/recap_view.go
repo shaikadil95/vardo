@@ -17,14 +17,25 @@ func RenderRecap(result *app.RecapResult) string {
 	b.WriteString(StyleHeader.Render("━━━ SentinelOS Recap ━━━"))
 	b.WriteString("\n\n")
 
-	// Session info
-	b.WriteString(StyleSubheader.Render("Session"))
-	b.WriteString("\n")
-	fmt.Fprintf(&b, "  ID:       %s\n", StyleMuted.Render(result.Session.ID))
-	fmt.Fprintf(&b, "  Agent:    %s\n", result.Session.Agent)
-	fmt.Fprintf(&b, "  Duration: %s\n", result.Duration.Truncate(time.Second).String())
-	fmt.Fprintf(&b, "  Actions:  %d (%d mutations, %d observations)\n",
-		result.Summary.TotalActions, result.Summary.Mutations, result.Summary.Observations)
+	// Session / branch info
+	if result.Branch != "" {
+		b.WriteString(StyleSubheader.Render("Branch"))
+		b.WriteString("\n")
+		fmt.Fprintf(&b, "  Branch:   %s\n", result.Branch)
+		fmt.Fprintf(&b, "  Sessions: %d\n", result.SessionCount)
+		fmt.Fprintf(&b, "  Agent:    %s\n", result.Session.Agent)
+		fmt.Fprintf(&b, "  Duration: %s\n", result.Duration.Truncate(time.Second).String())
+		fmt.Fprintf(&b, "  Actions:  %d (%d mutations, %d observations)\n",
+			result.Summary.TotalActions, result.Summary.Mutations, result.Summary.Observations)
+	} else {
+		b.WriteString(StyleSubheader.Render("Session"))
+		b.WriteString("\n")
+		fmt.Fprintf(&b, "  ID:       %s\n", StyleMuted.Render(result.Session.ID))
+		fmt.Fprintf(&b, "  Agent:    %s\n", result.Session.Agent)
+		fmt.Fprintf(&b, "  Duration: %s\n", result.Duration.Truncate(time.Second).String())
+		fmt.Fprintf(&b, "  Actions:  %d (%d mutations, %d observations)\n",
+			result.Summary.TotalActions, result.Summary.Mutations, result.Summary.Observations)
+	}
 	b.WriteString("\n")
 
 	// Packages
@@ -104,7 +115,11 @@ func RenderRecap(result *app.RecapResult) string {
 	// Footer
 	b.WriteString(StyleMuted.Render("─────────────────────────────────"))
 	b.WriteString("\n")
-	b.WriteString(StyleMuted.Render("Export: sentinel export --session " + result.Session.ID))
+	if result.Branch != "" {
+		b.WriteString(StyleMuted.Render("Commit: sentinel commit --branch " + result.Branch))
+	} else {
+		b.WriteString(StyleMuted.Render("Export: sentinel export --session " + result.Session.ID))
+	}
 	b.WriteString("\n")
 
 	return b.String()
