@@ -20,9 +20,9 @@ import (
 )
 
 var (
-	bucketSessions = []byte("sessions")
-	bucketActions  = []byte("actions")
-	bucketConfig   = []byte("config")
+	bucketSessions   = []byte("sessions")
+	bucketActions    = []byte("actions")
+	bucketConfig     = []byte("config")
 	keyActiveSession = []byte("active_session")
 )
 

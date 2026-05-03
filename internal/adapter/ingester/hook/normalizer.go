@@ -82,12 +82,13 @@ var canonicalTools = map[string]toolMapping{
 	"agent":    {domain.ActionRunCommand, []string{"prompt"}},
 
 	// Copilot CLI tools (lowercase variants)
-	"powershell": {domain.ActionRunCommand, []string{"command"}},
-	"create":     {domain.ActionWriteFile, []string{"filePath", "file_path"}},
-	"view":       {domain.ActionReadFile, []string{"filePath", "file_path"}},
-	"web_fetch":  {domain.ActionFetchURL, []string{"url"}},
-	"task":       {domain.ActionRunCommand, []string{"prompt"}},
-	"ask_user":   {domain.ActionReadFile, nil}, // fixed target "user_prompt"
+	"powershell":    {domain.ActionRunCommand, []string{"command"}},
+	"create":        {domain.ActionWriteFile, []string{"filePath", "file_path", "path"}},
+	"view":          {domain.ActionReadFile, []string{"filePath", "file_path", "path"}},
+	"web_fetch":     {domain.ActionFetchURL, []string{"url"}},
+	"task":          {domain.ActionRunCommand, []string{"prompt"}},
+	"ask_user":      {domain.ActionReadFile, nil}, // fixed target "user_prompt"
+	"report_intent": {domain.ActionRunCommand, []string{"message", "description", "intent", "content"}},
 }
 
 // mapToolName resolves the ActionType for a given tool name.
@@ -118,8 +119,8 @@ func extractTarget(toolName string, input map[string]any) string {
 		}
 	}
 
-	// Fallback: try common keys.
-	if t := getString(input, "command", "file_path", "filePath", "path", "url", "pattern", "prompt"); t != "" {
+	// Fallback: try common keys across both Claude Code and Copilot CLI.
+	if t := getString(input, "command", "file_path", "filePath", "path", "url", "pattern", "prompt", "description", "intent", "message", "content", "input"); t != "" {
 		return truncate(t, 512)
 	}
 

@@ -237,14 +237,18 @@ func applyCopilotFields(raw map[string]json.RawMessage, event *domain.HookEvent)
 		}
 	}
 
-	// toolArgs is a JSON-encoded string in Copilot CLI payloads, not an object.
+	// toolArgs is documented as a JSON-encoded string, but some Copilot CLI
+	// versions/tools send it as a plain object. Try both forms.
 	if v, ok := raw["toolArgs"]; ok {
+		var m map[string]any
 		var argsStr string
 		if json.Unmarshal(v, &argsStr) == nil {
-			var m map[string]any
-			if json.Unmarshal([]byte(argsStr), &m) == nil {
-				event.ToolInput = m
-			}
+			json.Unmarshal([]byte(argsStr), &m) //nolint:errcheck
+		} else {
+			json.Unmarshal(v, &m) //nolint:errcheck
+		}
+		if m != nil {
+			event.ToolInput = m
 		}
 	}
 
