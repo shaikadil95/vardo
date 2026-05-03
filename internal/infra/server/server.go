@@ -67,6 +67,7 @@ func New(cfg Config, handler port.HookHandler, store port.SessionStore) *Server 
 	// Capsule API
 	mux.HandleFunc("GET /api/v1/capsules", s.handleListCapsules)
 	mux.HandleFunc("GET /api/v1/capsules/{id}", s.handleGetCapsule)
+	mux.HandleFunc("DELETE /api/v1/capsules/{id}", s.handleDeleteCapsule)
 
 	// SSE event stream
 	mux.HandleFunc("GET /api/v1/events", s.EventBroker.handleSSE)

@@ -36,6 +36,24 @@ func (s *Server) handleListCapsules(w http.ResponseWriter, r *http.Request) {
 	writeSuccess(w, capsules)
 }
 
+// handleDeleteCapsule permanently removes a capsule by ID.
+func (s *Server) handleDeleteCapsule(w http.ResponseWriter, r *http.Request) {
+	if s.capsuleStore == nil {
+		writeError(w, http.StatusNotImplemented, "NOT_IMPLEMENTED", "capsule store not configured")
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.capsuleStore.DeleteCapsule(r.Context(), id); err != nil {
+		if errors.Is(err, domain.ErrCapsuleNotFound) {
+			writeError(w, http.StatusNotFound, "NOT_FOUND", "capsule not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "STORE_ERROR", err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // handleGetCapsule returns a single capsule by ID.
 func (s *Server) handleGetCapsule(w http.ResponseWriter, r *http.Request) {
 	if s.capsuleStore == nil {
