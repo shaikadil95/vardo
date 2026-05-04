@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # SentinelOS — Claude Code SessionStart
-# Starts the sentinel daemon on-demand, registers the session, and injects
-# branch info via additionalContext.
+# Starts the sentinel daemon on-demand and registers the session.
 set -uo pipefail
 
 PORT=7437
@@ -25,7 +24,6 @@ PAYLOAD=$(cat)
 echo "$PAYLOAD" | curl -sf -X POST "http://localhost:7437/hooks/session-start" \
   -H 'Content-Type: application/json' -d @- >/dev/null 2>&1 || true
 
-# Inject branch info via additionalContext.
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")
 if [ -n "$BRANCH" ]; then
   echo "{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"Sentinel recording active | branch: ${BRANCH}\"}}"

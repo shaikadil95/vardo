@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/vardotech/sentinel/internal/domain"
 	"github.com/vardotech/sentinel/internal/infra/config"
+	"github.com/vardotech/sentinel/internal/infra/detector"
 )
 
 // --- writeClaudeSettings ---
@@ -551,6 +555,273 @@ func TestWriteCopilotHooks_AlreadyConfigured(t *testing.T) {
 	}
 	if status != "already configured" {
 		t.Fatalf("expected 'already configured', got %q", status)
+	}
+}
+
+// --- buildAgentItems ---
+
+func TestBuildAgentItems_NoDetected(t *testing.T) {
+	items := buildAgentItems(map[string]detector.DetectedAgent{})
+	if len(items) != len(knownAgents) {
+		t.Fatalf("expected %d items, got %d", len(knownAgents), len(items))
+	}
+	for i, entry := range knownAgents {
+		item := items[i]
+		if item.Label != entry.label {
+			t.Errorf("item[%d].Label = %q, want %q", i, item.Label, entry.label)
+		}
+		if item.Selected {
+			t.Errorf("item[%d] should not be pre-selected when agent is not detected", i)
+		}
+		if entry.supported && item.Disabled {
+			t.Errorf("item[%d] should not be disabled for a supported agent", i)
+		}
+		if !entry.supported && !item.Disabled {
+			t.Errorf("item[%d] should be disabled for an unsupported agent", i)
+		}
+	}
+}
+
+func TestBuildAgentItems_DetectedAndSupported(t *testing.T) {
+	detected := map[string]detector.DetectedAgent{
+		domain.AgentClaudeCode: {
+			Name:       domain.AgentClaudeCode,
+			Confidence: "high",
+			Indicators: []string{"env:CLAUDE_CODE"},
+		},
+	}
+	items := buildAgentItems(detected)
+
+	// Claude Code is index 0 in knownAgents.
+	if !items[0].Selected {
+		t.Error("detected+supported agent should be pre-selected")
+	}
+	if items[0].Disabled {
+		t.Error("supported agent should not be disabled")
+	}
+	if !contains(items[0].Detail, "high") {
+		t.Errorf("detail should include confidence 'high', got %q", items[0].Detail)
+	}
+	if !contains(items[0].Detail, "env:CLAUDE_CODE") {
+		t.Errorf("detail should include indicators, got %q", items[0].Detail)
+	}
+}
+
+func TestBuildAgentItems_DetectedUnsupported(t *testing.T) {
+	// VS Code is unsupported; detecting it should not pre-select it.
+	detected := map[string]detector.DetectedAgent{
+		domain.AgentVSCode: {
+			Name:       domain.AgentVSCode,
+			Confidence: "medium",
+			Indicators: []string{"dir:.vscode"},
+		},
+	}
+	items := buildAgentItems(detected)
+
+	// Find VS Code index.
+	vsIdx := -1
+	for i, e := range knownAgents {
+		if e.name == domain.AgentVSCode {
+			vsIdx = i
+			break
+		}
+	}
+	if vsIdx == -1 {
+		t.Fatal("VS Code not found in knownAgents")
+	}
+	if items[vsIdx].Selected {
+		t.Error("unsupported agent should not be pre-selected even if detected")
+	}
+	if !items[vsIdx].Disabled {
+		t.Error("unsupported agent should be disabled")
+	}
+}
+
+func TestBuildAgentItems_UnsupportedNotDetected_HasComingSoon(t *testing.T) {
+	items := buildAgentItems(map[string]detector.DetectedAgent{})
+	for i, entry := range knownAgents {
+		if !entry.supported {
+			if !contains(items[i].Detail, "coming soon") {
+				t.Errorf("unsupported undetected agent[%d] detail should say 'coming soon', got %q", i, items[i].Detail)
+			}
+		}
+	}
+}
+
+func TestBuildAgentItems_SupportedNotDetected_HasManualNote(t *testing.T) {
+	items := buildAgentItems(map[string]detector.DetectedAgent{})
+	for i, entry := range knownAgents {
+		if entry.supported {
+			if !contains(items[i].Detail, "not detected") {
+				t.Errorf("supported undetected agent[%d] detail should say 'not detected', got %q", i, items[i].Detail)
+			}
+		}
+	}
+}
+
+// --- buildDetectedDetail ---
+
+func TestBuildDetectedDetail_Format(t *testing.T) {
+	a := detector.DetectedAgent{
+		Name:       domain.AgentClaudeCode,
+		Confidence: "high",
+		Indicators: []string{"env:CLAUDE_CODE", "dir:.claude"},
+	}
+	detail := buildDetectedDetail(a)
+	if !contains(detail, "detected") {
+		t.Errorf("expected 'detected' in detail, got %q", detail)
+	}
+	if !contains(detail, "high") {
+		t.Errorf("expected confidence 'high' in detail, got %q", detail)
+	}
+	if !contains(detail, "env:CLAUDE_CODE") {
+		t.Errorf("expected first indicator in detail, got %q", detail)
+	}
+	if !contains(detail, "dir:.claude") {
+		t.Errorf("expected second indicator in detail, got %q", detail)
+	}
+}
+
+func TestBuildDetectedDetail_SingleIndicator(t *testing.T) {
+	a := detector.DetectedAgent{
+		Confidence: "low",
+		Indicators: []string{"path:claude"},
+	}
+	detail := buildDetectedDetail(a)
+	if !contains(detail, "path:claude") {
+		t.Errorf("expected indicator in detail, got %q", detail)
+	}
+}
+
+// --- hookNameToEndpoint ---
+
+func TestHookNameToEndpoint_KnownNames(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"pre-tool-use", "pre-tool-use"},
+		{"post-tool-use", "post-tool-use"},
+		{"session-start", "session-start"},
+		{"session-end", "session-end"},
+	}
+	for _, c := range cases {
+		got := hookNameToEndpoint(c.input)
+		if got != c.want {
+			t.Errorf("hookNameToEndpoint(%q) = %q, want %q", c.input, got, c.want)
+		}
+	}
+}
+
+func TestHookNameToEndpoint_UnknownPassThrough(t *testing.T) {
+	got := hookNameToEndpoint("custom-event")
+	if got != "custom-event" {
+		t.Errorf("hookNameToEndpoint(unknown) = %q, want %q", got, "custom-event")
+	}
+}
+
+// --- setupClaudeCode / setupCopilotCLI ---
+
+func TestSetupClaudeCode_WritesFilesAndPrintsStatus(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+
+	if err := setupClaudeCode(cmd, dir, 7437); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// settings.json must exist.
+	settingsPath := filepath.Join(dir, ".claude", "settings.json")
+	if _, err := os.Stat(settingsPath); err != nil {
+		t.Errorf("settings.json not created: %v", err)
+	}
+
+	// Scripts must exist.
+	scriptsDir := filepath.Join(dir, claudeHookScriptDir)
+	for _, s := range []string{"sentinel-session-start.sh", "sentinel-session-end.sh"} {
+		if _, err := os.Stat(filepath.Join(scriptsDir, s)); err != nil {
+			t.Errorf("script %s not created: %v", s, err)
+		}
+	}
+
+	// Output should mention "claude" and "configured".
+	output := out.String()
+	if !contains(output, "claude") {
+		t.Errorf("expected 'claude' in output, got %q", output)
+	}
+	if !contains(output, "configured") {
+		t.Errorf("expected 'configured' in output, got %q", output)
+	}
+}
+
+func TestSetupClaudeCode_Idempotent(t *testing.T) {
+	dir := t.TempDir()
+	cmd := &cobra.Command{}
+	cmd.SetOut(&bytes.Buffer{})
+
+	if err := setupClaudeCode(cmd, dir, 7437); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := setupClaudeCode(cmd, dir, 7437); err != nil {
+		t.Fatalf("second run failed: %v", err)
+	}
+	if !contains(out.String(), "already configured") {
+		t.Errorf("expected 'already configured' on second run, got %q", out.String())
+	}
+}
+
+func TestSetupCopilotCLI_WritesFilesAndPrintsStatus(t *testing.T) {
+	dir := t.TempDir()
+	var out bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&out)
+
+	if err := setupCopilotCLI(cmd, dir, 7437); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	configPath := filepath.Join(dir, ".github", "hooks", "sentinel.json")
+	if _, err := os.Stat(configPath); err != nil {
+		t.Errorf("sentinel.json not created: %v", err)
+	}
+
+	// Validate JSON structure.
+	var parsed map[string]any
+	readJSON(t, configPath, &parsed)
+	if _, ok := parsed["hooks"]; !ok {
+		t.Error("sentinel.json missing 'hooks' key")
+	}
+
+	output := out.String()
+	if !contains(output, "copilot") {
+		t.Errorf("expected 'copilot' in output, got %q", output)
+	}
+	if !contains(output, "configured") {
+		t.Errorf("expected 'configured' in output, got %q", output)
+	}
+}
+
+func TestSetupCopilotCLI_Idempotent(t *testing.T) {
+	dir := t.TempDir()
+	cmd := &cobra.Command{}
+	cmd.SetOut(&bytes.Buffer{})
+
+	if err := setupCopilotCLI(cmd, dir, 7437); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := setupCopilotCLI(cmd, dir, 7437); err != nil {
+		t.Fatalf("second run failed: %v", err)
+	}
+	if !contains(out.String(), "already configured") {
+		t.Errorf("expected 'already configured' on second run, got %q", out.String())
 	}
 }
 
