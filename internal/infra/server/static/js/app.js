@@ -3,13 +3,17 @@ import { api } from './api.js'
 import { SessionsView }       from './views/sessions.js'
 import { SessionDetailView }  from './views/session-detail.js'
 import { LiveFeedView }       from './views/live-feed.js'
+import { BranchesView }       from './views/branches.js'
+import { BranchDetailView }   from './views/branch-detail.js'
 
 const content = document.getElementById('main-content')
 
 // ── Routes ──────────────────────────────────────────────────
-route('/sessions',     () => mount(SessionsView))
-route('/sessions/:id', ({ id }) => mount(SessionDetailView, { id }))
-route('/live',         () => mount(LiveFeedView))
+route('/sessions',      () => mount(SessionsView))
+route('/sessions/:id',  ({ id })   => mount(SessionDetailView, { id }))
+route('/branches',      () => mount(BranchesView))
+route('/branches/:name', ({ name }) => mount(BranchDetailView, { name }))
+route('/live',          () => mount(LiveFeedView))
 
 function mount(View, params) {
   content.innerHTML = ''

@@ -7,7 +7,9 @@ export function SessionsView(container) {
   let sessions = []
   let filterStatus = 'all'
   let filterAgent  = 'all'
-  let agentOptionsBuilt = false
+  let filterBranch = 'all'
+  let agentOptionsBuilt  = false
+  let branchOptionsBuilt = false
 
   container.innerHTML = `
     <div class="view-sessions">
@@ -24,6 +26,9 @@ export function SessionsView(container) {
         <select class="filter-select" id="filter-agent">
           <option value="all">Any agent</option>
         </select>
+        <select class="filter-select" id="filter-branch">
+          <option value="all">Any branch</option>
+        </select>
       </div>
       <div id="sessions-body"></div>
     </div>
@@ -31,8 +36,10 @@ export function SessionsView(container) {
 
   const statusSel = container.querySelector('#filter-status')
   const agentSel  = container.querySelector('#filter-agent')
+  const branchSel = container.querySelector('#filter-branch')
   statusSel.addEventListener('change', () => { filterStatus = statusSel.value; renderRows() })
   agentSel.addEventListener('change',  () => { filterAgent  = agentSel.value;  renderRows() })
+  branchSel.addEventListener('change', () => { filterBranch = branchSel.value; renderRows() })
 
   function filtered() {
     return sessions.filter(s => {
@@ -40,6 +47,7 @@ export function SessionsView(container) {
       if (filterStatus === 'active' && !active)  return false
       if (filterStatus === 'ended'  &&  active)  return false
       if (filterAgent !== 'all' && s.agent !== filterAgent) return false
+      if (filterBranch !== 'all' && (s.branch || '') !== filterBranch) return false
       return true
     })
   }
@@ -146,11 +154,23 @@ export function SessionsView(container) {
     agentOptionsBuilt = true
   }
 
+  function buildBranchOptions() {
+    if (branchOptionsBuilt) return
+    const branches = [...new Set(sessions.map(s => s.branch).filter(Boolean))].sort()
+    for (const b of branches) {
+      const opt = document.createElement('option')
+      opt.value = opt.textContent = b
+      branchSel.appendChild(opt)
+    }
+    branchOptionsBuilt = true
+  }
+
   async function load() {
     try {
       sessions = await api.getSessions({ limit: 100 })
       updateActiveCount()
       buildAgentOptions()
+      buildBranchOptions()
       renderRows()
     } catch (err) {
       container.querySelector('#sessions-body').innerHTML = ''
