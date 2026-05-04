@@ -59,8 +59,10 @@ func multiSelectInteractive(title string, items []CheckboxItem) ([]CheckboxItem,
 	out := os.Stdout
 	firstRender := true
 
-	// fixedLines = title(1) + hint(1) + blank(1) + footer(1) = 4
-	const fixedLines = 4
+	// fixedLines = title(1) + title-margin(1) + hint(1) + blank(1) + footer(1) = 5
+	// StyleHeader has MarginBottom(1), which appends an extra \n to its rendered
+	// output, making the title occupy 2 terminal rows.
+	const fixedLines = 5
 
 	render := func() {
 		if !firstRender {
